@@ -1,0 +1,16 @@
+{
+  "name": "bentech-telegram-standalone",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BENTECH Telegram bot with anonymous chats and rooms using long polling",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7"
+  }
+}
