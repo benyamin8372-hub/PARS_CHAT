@@ -79,8 +79,12 @@ async function startAnonymousSearch(env, chatId) {
     return;
   }
   if (own && own.status === "waiting") {
-    await sendText(env, chatId, "هنوز در صف انتظار هستی؛ به‌محض پیدا شدن نفر دیگر وصل می‌شوی.", menuKeyboard());
-    return;
+    const activeWaitingId = await env.STATE.get("anon:waiting");
+    if (activeWaitingId === chatId) {
+      await sendText(env, chatId, "هنوز در صف انتظار هستی؛ به‌محض پیدا شدن نفر دیگر وصل می‌شوی.", menuKeyboard());
+      return;
+    }
+    await clearSession(env, chatId);
   }
 
   const waitingId = await env.STATE.get("anon:waiting");
