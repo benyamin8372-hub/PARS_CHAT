@@ -1,17 +1,13 @@
-name: PARS CHAT Daily News Digest
+name: PARS CHAT Legacy News Digest
 
 on:
-  schedule:
-    # 08:00 Asia/Tehran (UTC+03:30)
-    - cron: "30 4 * * *"
-    - cron: "30 16 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pars-chat-daily-news
+  group: pars-chat-legacy-news
   cancel-in-progress: false
 
 jobs:
@@ -27,7 +23,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Send Persian news digest
+      - name: Send Persian news digest (legacy, manual only)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
