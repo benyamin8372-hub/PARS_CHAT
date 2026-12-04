@@ -12,6 +12,7 @@ from __future__ import annotations
 import html
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -122,10 +123,16 @@ def send_telegram(text: str) -> None:
             "disable_web_page_preview": "true",
         }).encode()
         request = urllib.request.Request(url, data=data, method="POST")
-        with urllib.request.urlopen(request, timeout=25) as response:
-            result = response.read().decode("utf-8")
+        try:
+            with urllib.request.urlopen(request, timeout=25) as response:
+                result = response.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            # Include Telegram's response body so Actions logs show the exact cause
+            # (for example: chat not found, bot blocked, or malformed message).
+            details = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Telegram API HTTP {exc.code}: {details[:1000]}") from exc
         if '"ok":true' not in result:
-            raise RuntimeError(f"Telegram API rejected message: {result[:500]}")
+            raise RuntimeError(f"Telegram API rejected message: {result[:1000]}")
 
 
 if __name__ == "__main__":
