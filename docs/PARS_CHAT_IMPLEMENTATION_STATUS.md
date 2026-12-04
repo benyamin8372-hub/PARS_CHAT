@@ -1,6 +1,6 @@
 # PARS CHAT 1.0 — Implementation Status
 
-Last updated: 2026-11-16
+Last updated: 2026-12-04
 
 ## Implemented in repository source
 
@@ -20,7 +20,7 @@ Last updated: 2026-11-16
 14. **Block users:** block/unblock screen, directory and home filtering, private-message and media-upload enforcement, and push-notification suppression for blocked private chats.
 15. **Admin panel:** custom-claim gate, user/conversation counts, admin-only account listing, suspend/enable callable, audit records, and server-only suspension enforcement in Firestore/Storage.
 
-## Latest interface and branding pass (2026-11-16)\n\n- Added the Faravahar + speech-bubble brand mark to the welcome, authentication, home, profile/settings, user directory, group creation/management, blocked-user and admin headers.\n- Applied a global Persian right-to-left layout direction at the app root.\n- Launcher icon and app label use the PARS CHAT identity.\n- Static source checks confirmed balanced braces and expected brand imports after the RTL change. These checks are not a substitute for Kotlin/Gradle compilation.\n\n## Firebase source/configuration included
+## Latest interface and branding pass (2026-11-16)\n\n- Added the Faravahar + speech-bubble brand mark to the welcome, authentication, home, profile/settings, user directory, group creation/management, blocked-user and admin headers.\n- Applied a global Persian right-to-left layout direction at the app root.\n- Launcher icon and app label use the PARS CHAT identity.\n- Static source checks confirmed balanced braces and expected brand imports after the RTL change. A later GitHub Actions run (run #19, 2026-11-16) completed successfully and produced the `PARS-CHAT-debug-apk` artifact. This confirms that the debug APK build completed for that commit; it does not replace installation and runtime QA on a physical device.\n\n## Firebase source/configuration included
 
 - `firestore.rules`: membership, private-chat block checks, group roles, message ownership, read-receipt integrity, per-field presence privacy, device tokens, custom admin claims and suspended-account checks.
 - `storage.rules`: participant-only image/audio uploads, profile-photo access, size and MIME checks, private-chat block checks, and suspended-account checks.
@@ -36,10 +36,11 @@ Last updated: 2026-11-16
 - [ ] Provision the intended administrator UID using the trusted Admin SDK script.
 - [ ] Test registration, two-account private chat, groups, block enforcement, media upload, FCM delivery and admin suspension against the real Firebase project.
 - [ ] Run Firebase Emulator/security-rule tests and fix any denied/over-permissive cases.
-- [ ] Compile the Android app, resolve build errors, install on a real device and complete UI/device QA.
+- [x] Compile the Android app through GitHub Actions and produce a debug APK artifact (run #19, 2026-11-16).
+- [ ] Install the APK on a real device and complete UI/device QA.
 - [ ] Verify lifecycle presence behavior under force-stop, connectivity loss and process death; a Realtime Database onDisconnect backend may be needed for stronger presence guarantees.
 - [ ] Add pagination and operational monitoring before scaling beyond a small initial user base.
 
 ## Build policy
 
-The GitHub Actions APK workflow remains manual. No APK build has been started. Source commits have not been compile-verified; the app must be built and tested before an APK can be described as working.
+The GitHub Actions APK workflow is configured for manual dispatch only. Run #19 completed successfully on 2026-11-16 and produced the `PARS-CHAT-debug-apk` artifact. The artifact confirms build success for that commit only; later source changes require a fresh build, and the app still needs real-device testing before it can be described as working.
