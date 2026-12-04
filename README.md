@@ -99,13 +99,12 @@ Secret موردنیاز: `GOOGLE_SERVICES_JSON`. فایل `google-services.json`
 ساخته‌شده توسط **بنیامین نوری دفرازی**.
 
 
-## ربات مستقل خلاصه اخبار تلگرام
+## ربات تلگرام BENTECH AI
 
-در کنار اپ اندرویدی، یک ربات مستقل برای ارسال خلاصه روزانه اخبار ایران و جهان اضافه شده است. این ربات بخشی از رابط چت اندروید نیست و با GitHub Actions اجرا می‌شود.
+ربات تلگرام در حال تبدیل از بولتن خبری به دستیار مکالمه‌ای خصوصی است. کد اولیه Webhook در مسیر زیر اضافه شده است:
 
-- راهنما: [news_bot/README.md](news_bot/README.md)
-- کد ارسال خبر: [news_bot/digest.py](news_bot/digest.py)
-- زمان‌بندی روزانه: ساعت ۰۸:۰۰ تهران
-- بازه خبر: ۲۴ ساعت اخیر؛ حداکثر ۱۰ خبر ایران و ۱۰ خبر جهان
+- [کد Worker](telegram_ai_worker/src/index.js)
+- [پیکربندی Cloudflare](telegram_ai_worker/wrangler.toml)
+- [راهنمای راه‌اندازی](telegram_ai_worker/README.md)
 
-برای فعال‌سازی، در **Settings → Secrets and variables → Actions** دو Secret با نام‌های `TELEGRAM_BOT_TOKEN` و `TELEGRAM_CHAT_ID` اضافه کنید؛ سپس از تب **Actions** گردش‌کار **PARS CHAT Daily News Digest** را دستی اجرا کنید. توکن ربات را داخل سورس یا README قرار ندهید.
+این نسخه هنوز مستقر نشده است؛ برای فعال‌شدن باید Worker و KV در Cloudflare پیکربندی و webhook تلگرام ثبت شود. گردش‌کار خبری قدیمی فقط به‌صورت دستی باقی می‌ماند و دیگر زمان‌بندی خودکار ندارد.
