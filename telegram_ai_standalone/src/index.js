@@ -231,7 +231,7 @@ async function joinRoom(id, roomIdOrCode) {
     return;
   }
   const room = Object.values(store.rooms).find(r =>
-    r.id === String(roomIdOrCode) ||
+    (r.visibility === "public" && r.id === String(roomIdOrCode)) ||
     (r.visibility === "private" && r.code === String(roomIdOrCode).toUpperCase())
   );
   if (!room) {
