@@ -1,0 +1,8 @@
+This repository uses .github/workflows/daily-news-digest.yml.
+
+Required repository Actions secrets:
+- TELEGRAM_BOT_TOKEN
+- TELEGRAM_CHAT_ID
+
+Scheduled for 04:30 UTC daily (08:00 Asia/Tehran).
+Run manually from Actions → PARS CHAT Daily News Digest → Run workflow.
