@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Send a Persian daily Iran/world news digest to one Telegram chat.
+
+Required environment variables:
+  TELEGRAM_BOT_TOKEN - token from @BotFather (store as a GitHub Actions secret)
+  TELEGRAM_CHAT_ID    - destination chat ID (store as a GitHub Actions secret)
+Optional:
+  NEWS_PER_SECTION   - maximum items per section (default 10)
+"""
+from __future__ import annotations
+
+import html
+import os
+import sys
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+
+TELEGRAM_API = "https://api.telegram.org"
+GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
+UTC_NOW = datetime.now(timezone.utc)
+CUTOFF = UTC_NOW - timedelta(hours=24)
+MAX_PER_SECTION = max(1, min(int(os.getenv("NEWS_PER_SECTION", "10")), 15))
+
+
+def fetch_feed(query: str, language: str, region: str) -> list[dict]:
+    params = urllib.parse.urlencode({
+        "q": query,
+        "hl": language,
+        "gl": region,
+        "ceid": f"{region}:{language}",
+    })
+    request = urllib.request.Request(
+        f"{GOOGLE_NEWS_RSS}?{params}",
+        headers={"User-Agent": "PARS-CHAT-NewsDigest/1.0"},
+    )
+    with urllib.request.urlopen(request, timeout=25) as response:
+        payload = response.read()
+    root = ET.fromstring(payload)
+    items = []
+    for item in root.findall("./channel/item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        pub_date = item.findtext("pubDate") or ""
+        source_node = item.find("source")
+        source = (source_node.text or "").strip() if source_node is not None else "منبع"
+        try:
+            published = parsedate_to_datetime(pub_date)
+            if published.tzinfo is None:
+                published = published.replace(tzinfo=timezone.utc)
+            published = published.astimezone(timezone.utc)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not title or not link or published < CUTOFF:
+            continue
+        items.append({
+            "title": title,
+            "link": link,
+            "source": source,
+            "published": published,
+        })
+    return items
+
+
+def collect_section(query: str, language: str, region: str) -> list[dict]:
+    entries = fetch_feed(query, language, region)
+    # Deduplicate by normalized title; newest entry wins.
+    unique = {}
+    for entry in entries:
+        key = " ".join(entry["title"].lower().split())
+        if key not in unique or entry["published"] > unique[key]["published"]:
+            unique[key] = entry
+    return sorted(unique.values(), key=lambda x: x["published"], reverse=True)[:MAX_PER_SECTION]
+
+
+def build_message() -> str:
+    sections = [
+        ("🇮🇷 مهم‌ترین خبرهای ایران", "ایران OR تهران OR اقتصاد ایران OR سیاست ایران", "fa", "IR"),
+        ("🌍 مهم‌ترین خبرهای جهان", "world news OR international news OR science OR technology", "en-US", "US"),
+    ]
+    blocks = [
+        "<b>🗞 خلاصه روزانه اخبار پارس</b>",
+        f"<i>خبرهای منتشرشده در ۲۴ ساعت گذشته | {UTC_NOW.astimezone().strftime('%Y-%m-%d %H:%M UTC')}</i>",
+    ]
+    total = 0
+    for heading, query, language, region in sections:
+        blocks.append(f"\n<b>{heading}</b>")
+        try:
+            entries = collect_section(query, language, region)
+        except Exception as exc:
+            print(f"Feed error ({region}): {exc}", file=sys.stderr)
+            entries = []
+        if not entries:
+            blocks.append("در این بازه خبری از فید دریافت نشد.")
+            continue
+        for index, entry in enumerate(entries, 1):
+            title = html.escape(entry["title"])
+            source = html.escape(entry["source"])
+            link = html.escape(entry["link"], quote=True)
+            local_time = entry["published"].astimezone().strftime("%H:%M")
+            blocks.append(f'{index}. <a href="{link}">{title}</a>\n   <i>{source} | {local_time}</i>')
+            total += 1
+    if total == 0:
+        blocks.append("\nفعلاً خبر قابل‌تأییدی از فیدهای انتخاب‌شده دریافت نشد.")
+    blocks.append("\n<i>لینک هر خبر به منبع اصلی/صفحه خبر در Google News می‌رود.</i>")
+    return "\n".join(blocks)
+
+
+def send_telegram(text: str) -> None:
+    token = os.environ["TELEGRAM_BOT_TOKEN"]
+    chat_id = os.environ["TELEGRAM_CHAT_ID"]
+    url = f"{TELEGRAM_API}/bot{token}/sendMessage"
+    # Telegram message limit is 4096 characters. Keep a safe margin.
+    chunks = [text[i:i + 3900] for i in range(0, len(text), 3900)]
+    for chunk in chunks:
+        data = urllib.parse.urlencode({
+            "chat_id": chat_id,
+            "text": chunk,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": "true",
+        }).encode()
+        request = urllib.request.Request(url, data=data, method="POST")
+        with urllib.request.urlopen(request, timeout=25) as response:
+            result = response.read().decode("utf-8")
+        if '"ok":true' not in result:
+            raise RuntimeError(f"Telegram API rejected message: {result[:500]}")
+
+
+if __name__ == "__main__":
+    message = build_message()
+    send_telegram(message)
+    print("Daily Persian news digest sent.")
