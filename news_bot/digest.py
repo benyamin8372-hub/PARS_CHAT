@@ -5,7 +5,7 @@ Required environment variables:
   TELEGRAM_BOT_TOKEN - token from @BotFather (store as a GitHub Actions secret)
   TELEGRAM_CHAT_ID    - destination chat ID (store as a GitHub Actions secret)
 Optional:
-  NEWS_PER_SECTION   - maximum items per section (default 10)
+  NEWS_PER_SECTION   - maximum items per section (default 5)
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ TELEGRAM_API = "https://api.telegram.org"
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 UTC_NOW = datetime.now(timezone.utc)
 CUTOFF = UTC_NOW - timedelta(hours=24)
-MAX_PER_SECTION = max(1, min(int(os.getenv("NEWS_PER_SECTION", "10")), 15))
+MAX_PER_SECTION = max(1, min(int(os.getenv("NEWS_PER_SECTION", "5")), 15))
 
 
 def fetch_feed(query: str, language: str, region: str) -> list[dict]:
@@ -78,11 +78,15 @@ def collect_section(query: str, language: str, region: str) -> list[dict]:
 
 def build_message() -> str:
     sections = [
-        ("🇮🇷 مهم‌ترین خبرهای ایران", "ایران OR تهران OR اقتصاد ایران OR سیاست ایران", "fa", "IR"),
-        ("🌍 مهم‌ترین خبرهای جهان", "world news OR international news OR science OR technology", "en-US", "US"),
+        ("🇮🇷 ایران", "ایران OR تهران OR اقتصاد ایران OR سیاست ایران", "fa", "IR"),
+        ("🌍 جهان", "world news OR international news", "en-US", "US"),
+        ("💻 فناوری", "technology OR artificial intelligence OR cybersecurity", "en-US", "US"),
+        ("🔬 علم و سلامت", "science OR medical research OR public health", "en-US", "US"),
+        ("📈 اقتصاد", "global economy OR markets OR business", "en-US", "US"),
     ]
     blocks = [
-        "🗞 خلاصه روزانه اخبار پارس",
+        "🗞 بولتن خبری پارس",
+        "بخش‌ها: ایران | جهان | فناوری | علم و سلامت | اقتصاد",
         f"خبرهای منتشرشده در ۲۴ ساعت گذشته | {UTC_NOW.astimezone().strftime('%Y-%m-%d %H:%M UTC')}",
     ]
     total = 0
