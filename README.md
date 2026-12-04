@@ -97,3 +97,15 @@ Secret موردنیاز: `GOOGLE_SERVICES_JSON`. فایل `google-services.json`
 
 ---
 ساخته‌شده توسط **بنیامین نوری دفرازی**.
+
+
+## ربات مستقل خلاصه اخبار تلگرام
+
+در کنار اپ اندرویدی، یک ربات مستقل برای ارسال خلاصه روزانه اخبار ایران و جهان اضافه شده است. این ربات بخشی از رابط چت اندروید نیست و با GitHub Actions اجرا می‌شود.
+
+- راهنما: [news_bot/README.md](news_bot/README.md)
+- کد ارسال خبر: [news_bot/digest.py](news_bot/digest.py)
+- زمان‌بندی روزانه: ساعت ۰۸:۰۰ تهران
+- بازه خبر: ۲۴ ساعت اخیر؛ حداکثر ۱۰ خبر ایران و ۱۰ خبر جهان
+
+برای فعال‌سازی، در **Settings → Secrets and variables → Actions** دو Secret با نام‌های `TELEGRAM_BOT_TOKEN` و `TELEGRAM_CHAT_ID` اضافه کنید؛ سپس از تب **Actions** گردش‌کار **PARS CHAT Daily News Digest** را دستی اجرا کنید. توکن ربات را داخل سورس یا README قرار ندهید.
