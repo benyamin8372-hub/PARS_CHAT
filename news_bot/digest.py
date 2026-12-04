@@ -82,12 +82,12 @@ def build_message() -> str:
         ("🌍 مهم‌ترین خبرهای جهان", "world news OR international news OR science OR technology", "en-US", "US"),
     ]
     blocks = [
-        "<b>🗞 خلاصه روزانه اخبار پارس</b>",
-        f"<i>خبرهای منتشرشده در ۲۴ ساعت گذشته | {UTC_NOW.astimezone().strftime('%Y-%m-%d %H:%M UTC')}</i>",
+        "🗞 خلاصه روزانه اخبار پارس",
+        f"خبرهای منتشرشده در ۲۴ ساعت گذشته | {UTC_NOW.astimezone().strftime('%Y-%m-%d %H:%M UTC')}",
     ]
     total = 0
     for heading, query, language, region in sections:
-        blocks.append(f"\n<b>{heading}</b>")
+        blocks.append(f"\n{heading}")
         try:
             entries = collect_section(query, language, region)
         except Exception as exc:
@@ -97,15 +97,15 @@ def build_message() -> str:
             blocks.append("در این بازه خبری از فید دریافت نشد.")
             continue
         for index, entry in enumerate(entries, 1):
-            title = html.escape(entry["title"])
-            source = html.escape(entry["source"])
-            link = html.escape(entry["link"], quote=True)
+            title = entry["title"]
+            source = entry["source"]
+            link = entry["link"]
             local_time = entry["published"].astimezone().strftime("%H:%M")
-            blocks.append(f'{index}. <a href="{link}">{title}</a>\n   <i>{source} | {local_time}</i>')
+            blocks.append(f"{index}. {title}\n   {source} | {local_time}\n   {link}")
             total += 1
     if total == 0:
         blocks.append("\nفعلاً خبر قابل‌تأییدی از فیدهای انتخاب‌شده دریافت نشد.")
-    blocks.append("\n<i>لینک هر خبر به منبع اصلی/صفحه خبر در Google News می‌رود.</i>")
+    blocks.append("\nلینک هر خبر به منبع اصلی/صفحه خبر در Google News می‌رود.")
     return "\n".join(blocks)
 
 
@@ -114,12 +114,21 @@ def send_telegram(text: str) -> None:
     chat_id = os.environ["TELEGRAM_CHAT_ID"]
     url = f"{TELEGRAM_API}/bot{token}/sendMessage"
     # Telegram message limit is 4096 characters. Keep a safe margin.
-    chunks = [text[i:i + 3900] for i in range(0, len(text), 3900)]
+    chunks = []
+    current = ""
+    for line in text.splitlines():
+        candidate = f"{current}\n{line}" if current else line
+        if len(candidate) > 3900 and current:
+            chunks.append(current)
+            current = line
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
     for chunk in chunks:
         data = urllib.parse.urlencode({
             "chat_id": chat_id,
             "text": chunk,
-            "parse_mode": "HTML",
             "disable_web_page_preview": "true",
         }).encode()
         request = urllib.request.Request(url, data=data, method="POST")
