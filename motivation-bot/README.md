@@ -35,6 +35,7 @@ Open the repository's Actions tab and enable workflows. The workflows are at `.g
 
 ### 4. Use the bot
 - `/start` — open the menu
+- `/myid` — show your Telegram numeric user ID (use it in `ADMIN_IDS`)
 - `/daily 5 09:00 Asia/Tehran` — opt in to 5 daily videos at 09:00 Tehran time
 - `/off` — stop daily delivery
 - `/help` — commands
