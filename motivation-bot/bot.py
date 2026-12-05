@@ -201,8 +201,9 @@ def daily():
             count = max(1, min(30, int(user["daily_count"])))
             sent = 0
             for _ in range(count):
-                if deliver(uid):
-                    sent += 1
+                if not deliver(uid):
+                    break
+                sent += 1
                 time.sleep(0.5)
             db_patch("users", {"telegram_id": f"eq.{uid}"}, {"last_sent_date": today})
             print(f"Daily delivery {uid}: {sent}/{count}", flush=True)
