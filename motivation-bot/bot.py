@@ -122,7 +122,9 @@ def handle_message(message):
         send_text(uid, "✅ ویدیو در کانال خصوصی آرشیو شد و به مجموعه اضافه شد.")
         return
 
-    if text.startswith("/start"):
+    if text.startswith("/myid"):
+        send_text(uid, f"شناسه عددی تلگرام شما: `{uid}`", keyboard=False)
+    elif text.startswith("/start"):
         send_text(uid, "به ربات ویدیوهای انگیزشی خوش آمدی.\nبرای دریافت ویدیو دکمه زیر را بزن.\n\nبرای ارسال روزانه:\n/daily 5 09:00 Asia/Tehran")
     elif text.startswith("/help"):
         send_text(uid, "دستورها:\n/daily 5 09:00 Asia/Tehran — روزانه ۵ ویدیو در ساعت ۹\n/off — توقف ارسال روزانه\n\nمدیر می‌تواند ویدیوهای مجاز برای بازنشر را در گفت‌وگوی خصوصی برای ربات بفرستد.")
