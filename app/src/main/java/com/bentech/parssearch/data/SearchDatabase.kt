@@ -142,7 +142,7 @@ class SearchDatabase(context: Context) :
 
     fun addDocument(title: String, category: String, body: String, origin: String = "import"): Long {
         val cleanTitle = title.trim().ifBlank { "مطلب بدون عنوان" }.take(180)
-        val cleanBody = body.trim().take(500_000)
+        val cleanBody = body.trim().take(1_500_000)
         require(cleanBody.isNotBlank()) { "متن فایل خالی است." }
         return insertDocument(writableDatabase, cleanTitle, category.take(80), cleanBody, origin)
     }
@@ -291,8 +291,10 @@ class SearchDatabase(context: Context) :
         val db = writableDatabase
         db.beginTransaction()
         return try {
-            db.delete("documents_fts", "doc_id = ?", arrayOf(id.toString()))
             val deleted = db.delete("documents", "id = ? AND origin != 'builtin'", arrayOf(id.toString()))
+            if (deleted > 0) {
+                db.delete("documents_fts", "doc_id = ?", arrayOf(id.toString()))
+            }
             db.setTransactionSuccessful()
             deleted
         } finally {
