@@ -16,6 +16,14 @@ data class RemoteSearchResult(
     val source: String
 )
 
+data class RemoteDocument(
+    val title: String,
+    val category: String,
+    val body: String,
+    val url: String,
+    val source: String
+)
+
 object RemoteSearchClient {
     private const val CONNECT_TIMEOUT_MS = 5_000
     private const val READ_TIMEOUT_MS = 8_000
@@ -26,16 +34,7 @@ object RemoteSearchClient {
         require(template.contains("{query}")) {
             "نشانی باید شامل جایگزین {query} باشد."
         }
-        val example = template.replace("{query}", "test")
-        val uri = Uri.parse(example)
-        require((uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()) {
-            "نشانی سرویس باید یک آدرس HTTP یا HTTPS معتبر باشد."
-        }
-        if (uri.scheme == "http") {
-            require(isPrivateOrLocalHost(uri.host.orEmpty())) {
-                "برای HTTP فقط نشانی شبکه محلی مجاز است. برای میزبان عمومی از HTTPS استفاده کن."
-            }
-        }
+        validateUrl(template.replace("{query}", "test"))
     }
 
     fun search(template: String, query: String): List<RemoteSearchResult> {
@@ -43,7 +42,56 @@ object RemoteSearchClient {
         validateTemplate(template)
         val encodedQuery = URLEncoder.encode(query.take(180), StandardCharsets.UTF_8.name())
         val target = template.trim().replace("{query}", encodedQuery)
-        val targetUri = Uri.parse(target)
+        val baseUri = Uri.parse(target)
+        val root = requestJson(target)
+        val error = root.optString("error")
+        if (error.isNotBlank()) throw IllegalStateException(error)
+        val array = root.optJSONArray("results")
+            ?: throw IllegalStateException("فهرست نتایج در پاسخ سرویس وجود ندارد.")
+
+        val origin = "${baseUri.scheme}://${baseUri.encodedAuthority}"
+        return buildList {
+            for (index in 0 until minOf(array.length(), MAX_RESULTS)) {
+                val item = array.optJSONObject(index) ?: continue
+                val title = item.optString("title").trim()
+                val rawUrl = item.optString("url").trim()
+                if (title.isBlank() || rawUrl.isBlank()) continue
+                val resolvedUrl = if (rawUrl.startsWith("/")) origin + rawUrl else rawUrl
+                val resultUri = Uri.parse(resolvedUrl)
+                if (!sameOrigin(baseUri, resultUri)) continue
+                add(
+                    RemoteSearchResult(
+                        title = title.take(180),
+                        category = item.optString("category", "شبکه"),
+                        snippet = item.optString("snippet").take(700),
+                        url = resolvedUrl,
+                        source = item.optString("source").take(180)
+                    )
+                )
+            }
+        }
+    }
+
+    fun fetchDocument(url: String): RemoteDocument {
+        val uri = Uri.parse(url)
+        validateUrl(url)
+        val root = requestJson(url)
+        val title = root.optString("title").trim()
+        val body = root.optString("body").trim()
+        require(title.isNotBlank() && body.isNotBlank()) {
+            "متن کامل مطلب در پاسخ سرویس وجود ندارد."
+        }
+        return RemoteDocument(
+            title = title.take(180),
+            category = root.optString("category", "شبکه").take(80),
+            body = body.take(1_500_000),
+            url = url,
+            source = root.optString("source").take(180)
+        )
+    }
+
+    private fun requestJson(target: String): JSONObject {
+        validateUrl(target)
         val connection = URL(target).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "GET"
@@ -58,39 +106,35 @@ object RemoteSearchClient {
                 throw IllegalStateException("سرویس جست‌وجوی محلی پاسخ $status برگرداند.")
             }
             val payload = connection.inputStream.use { readLimited(it, MAX_RESPONSE_BYTES) }
-            val root = runCatching { JSONObject(payload) }
+            return runCatching { JSONObject(payload) }
                 .getOrElse { throw IllegalStateException("پاسخ موتور جست‌وجو JSON معتبر نیست.") }
-            val error = root.optString("error")
-            if (error.isNotBlank()) throw IllegalStateException(error)
-            val array = root.optJSONArray("results")
-                ?: throw IllegalStateException("فهرست نتایج در پاسخ سرویس وجود ندارد.")
-
-            val origin = "${targetUri.scheme}://${targetUri.encodedAuthority}"
-            buildList {
-                for (index in 0 until minOf(array.length(), MAX_RESULTS)) {
-                    val item = array.optJSONObject(index) ?: continue
-                    val title = item.optString("title").trim()
-                    val rawUrl = item.optString("url").trim()
-                    if (title.isBlank() || rawUrl.isBlank()) continue
-                    val resolvedUrl = if (rawUrl.startsWith("/")) origin + rawUrl else rawUrl
-                    val resultUri = Uri.parse(resolvedUrl)
-                    if (resultUri.scheme != "http" && resultUri.scheme != "https") continue
-                    if (resultUri.host.isNullOrBlank()) continue
-                    add(
-                        RemoteSearchResult(
-                            title = title.take(180),
-                            category = item.optString("category", "شبکه"),
-                            snippet = item.optString("snippet").take(700),
-                            url = resolvedUrl,
-                            source = item.optString("source").take(180)
-                        )
-                    )
-                }
-            }
         } finally {
             connection.disconnect()
         }
     }
+
+    private fun validateUrl(value: String) {
+        val uri = Uri.parse(value)
+        require((uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()) {
+            "نشانی سرویس باید یک آدرس HTTP یا HTTPS معتبر باشد."
+        }
+        require(uri.userInfo.isNullOrBlank()) {
+            "قرار دادن نام کاربری یا گذرواژه داخل نشانی مجاز نیست."
+        }
+        if (uri.scheme == "http") {
+            require(isPrivateOrLocalHost(uri.host.orEmpty())) {
+                "برای HTTP فقط نشانی شبکه محلی مجاز است. برای میزبان عمومی از HTTPS استفاده کن."
+            }
+        }
+    }
+
+    private fun sameOrigin(base: Uri, target: Uri): Boolean =
+        base.scheme == target.scheme &&
+            base.host.equals(target.host, ignoreCase = true) &&
+            effectivePort(base) == effectivePort(target)
+
+    private fun effectivePort(uri: Uri): Int =
+        uri.port.takeIf { it >= 0 } ?: if (uri.scheme == "https") 443 else 80
 
     private fun readLimited(input: java.io.InputStream, maxBytes: Int): String {
         val output = ByteArrayOutputStream()
@@ -113,8 +157,10 @@ object RemoteSearchClient {
             value.endsWith(".local") || value.endsWith(".lan") || value.endsWith(".home")
         ) return true
 
-        if (value == "::1" || value.startsWith("fc") ||
-            value.startsWith("fd") || value.startsWith("fe80:")) return true
+        if (
+            value == "::1" || value.startsWith("fc") ||
+            value.startsWith("fd") || value.startsWith("fe80:")
+        ) return true
 
         val octets = value.split(".")
         if (octets.size != 4) return false
