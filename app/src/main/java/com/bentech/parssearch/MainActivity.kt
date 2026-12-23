@@ -34,15 +34,20 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.bentech.parssearch.data.ArchiveEntry
+import com.bentech.parssearch.data.ArchiveTransferCodec
 import com.bentech.parssearch.data.SearchDocument
 import com.bentech.parssearch.data.SearchRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
 
 private const val DEFAULT_WEB_TEMPLATE = "https://www.google.com/search?q={query}"
 private const val PREFS_NAME = "pars_search_settings"
+private const val MAX_TEXT_IMPORT_BYTES = 1_500_000
 
 class MainActivity : ComponentActivity() {
     private val connected = mutableStateOf(false)
@@ -89,7 +94,7 @@ class MainActivity : ComponentActivity() {
     private fun updateConnectionState() {
         val network = connectivityManager.activeNetwork
         val capabilities = network?.let { connectivityManager.getNetworkCapabilities(it) }
-        connected.value = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        connected.value = network != null && capabilities != null
     }
 }
 
@@ -118,6 +123,8 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
         results = withContext(Dispatchers.IO) { repository.search(query, savedOnly) }
     }
 
+    var pendingRestore by remember { mutableStateOf<List<ArchiveEntry>?>(null) }
+
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -127,18 +134,66 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                     withContext(Dispatchers.IO) {
                         val originalName = getDisplayName(context, uri)
                         val title = originalName.substringBeforeLast('.', originalName)
-                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                            ?: error("خواندن فایل ممکن نشد.")
-                        require(bytes.size <= 1_500_000) { "حجم فایل باید کمتر از ۱٫۵ مگابایت باشد." }
-                        val body = String(bytes, StandardCharsets.UTF_8)
+                        val body = readUriText(context, uri, MAX_TEXT_IMPORT_BYTES)
                         repository.addDocument(title, "فایل‌های من", body)
                     }
                 }
                 outcome.onSuccess {
                     refreshKey++
-                    snackbar.showSnackbar("فایل با موفقیت به جست‌وجوی آفلاین اضافه شد.")
+                    snackbar.showSnackbar("فایل به آرشیو آفلاین اضافه شد.")
                 }.onFailure {
                     snackbar.showSnackbar(it.message ?: "واردکردن فایل ناموفق بود.")
+                }
+            }
+        }
+    }
+
+    val transferImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val outcome = runCatching {
+                    withContext(Dispatchers.IO) {
+                        ArchiveTransferCodec.decode(
+                            readUriText(context, uri, ArchiveTransferCodec.MAX_FILE_BYTES)
+                        )
+                    }
+                }
+                outcome.onSuccess { transfer ->
+                    if (transfer.isBackup) {
+                        pendingRestore = transfer.entries
+                    } else {
+                        val added = withContext(Dispatchers.IO) {
+                            repository.importKnowledgePack(transfer.entries)
+                        }
+                        refreshKey++
+                        snackbar.showSnackbar("$added مطلب جدید از بسته دانش افزوده شد.")
+                    }
+                }.onFailure {
+                    snackbar.showSnackbar(it.message ?: "فایل قابل‌شناسایی نیست.")
+                }
+            }
+        }
+    }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val outcome = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val json = ArchiveTransferCodec.encodeBackup(repository.exportEntries())
+                        context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
+                            output.write(json.toByteArray(StandardCharsets.UTF_8))
+                        } ?: error("ساخت فایل پشتیبان ممکن نشد.")
+                    }
+                }
+                outcome.onSuccess {
+                    snackbar.showSnackbar("پشتیبان آرشیو ذخیره شد.")
+                }.onFailure {
+                    snackbar.showSnackbar(it.message ?: "ساخت پشتیبان ناموفق بود.")
                 }
             }
         }
@@ -197,7 +252,7 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                                 shape = RoundedCornerShape(50)
                             ) {
                                 Text(
-                                    if (connected) "● شبکه در دسترس" else "● حالت آفلاین",
+                                    if (connected) "● شبکه شناسایی شد" else "● بدون شبکه",
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                                     style = MaterialTheme.typography.labelSmall
                                 )
@@ -234,9 +289,21 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                                 label = { Text("نشان‌شده‌ها") }
                             )
                             Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { importLauncher.launch(arrayOf("text/*", "application/json")) }) {
+                            TextButton(onClick = { importLauncher.launch(arrayOf("text/*")) }) {
                                 Text("＋ افزودن فایل")
                             }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            TextButton(onClick = {
+                                backupExportLauncher.launch("PARS-Search-backup.json")
+                            }) { Text("تهیه پشتیبان") }
+                            TextButton(onClick = {
+                                transferImportLauncher.launch(arrayOf("application/json", "*/*"))
+                            }) { Text("بازیابی / بسته دانش") }
                         }
 
                         Row(
@@ -247,11 +314,8 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                                 onClick = {
                                     if (query.isBlank()) {
                                         scope.launch { snackbar.showSnackbar("ابتدا عبارت جست‌وجو را وارد کن.") }
-                                    } else if (!connected) {
-                                        scope.launch {
-                                            snackbar.showSnackbar("اتصال شبکه در دسترس نیست؛ نتایج محلی همچنان فعال‌اند.")
-                                        }
                                     } else {
+                                        // Open the configured endpoint even on local-only networks.
                                         val target = webTemplate.replace("{query}", Uri.encode(query))
                                         try {
                                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
@@ -317,7 +381,7 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                         }
 
                         Text(
-                            "نسخه ۰٫۲ • داده‌های محلی روی دستگاه می‌مانند",
+                            "نسخه ۰٫۳ • جست‌وجوی محلی مستقل از اینترنت",
                             modifier = Modifier.fillMaxWidth(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
@@ -365,6 +429,42 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
             },
             dismissButton = {
                 TextButton(onClick = { showWebSettings = false }) { Text("انصراف") }
+            }
+        )
+    }
+
+    if (pendingRestore != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("بازیابی نسخه پشتیبان؟") },
+            text = {
+                Text(
+                    "این فایل شامل ${pendingRestore!!.size} مطلب است. " +
+                        "بازیابی، آرشیو فعلی این دستگاه را با محتوای نسخه پشتیبان جایگزین می‌کند. " +
+                        "پیش از ادامه، از داده‌های فعلی پشتیبان بگیر."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val entries = pendingRestore ?: return@TextButton
+                    scope.launch {
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) { repository.restoreBackup(entries) }
+                        }
+                        pendingRestore = null
+                        result.onSuccess {
+                            refreshKey++
+                            savedOnly = false
+                            query = ""
+                            snackbar.showSnackbar("بازیابی نسخه پشتیبان کامل شد.")
+                        }.onFailure {
+                            snackbar.showSnackbar(it.message ?: "بازیابی ناموفق بود.")
+                        }
+                    }
+                }) { Text("جایگزینی و بازیابی") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestore = null }) { Text("انصراف") }
             }
         )
     }
@@ -484,4 +584,25 @@ private fun getDisplayName(context: Context, uri: Uri): String {
             }
         }
     return name
+}
+
+
+private fun readUriText(context: Context, uri: Uri, maxBytes: Int): String {
+    val input = context.contentResolver.openInputStream(uri)
+        ?: throw IllegalArgumentException("خواندن فایل ممکن نیست.")
+    return input.use { stream -> readLimited(stream, maxBytes) }
+}
+
+private fun readLimited(input: InputStream, maxBytes: Int): String {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(8 * 1024)
+    var total = 0
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        total += count
+        require(total <= maxBytes) { "حجم فایل از حد مجاز بیشتر است." }
+        output.write(buffer, 0, count)
+    }
+    return String(output.toByteArray(), StandardCharsets.UTF_8)
 }
