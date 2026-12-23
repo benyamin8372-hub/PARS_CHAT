@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - feature/pars-search-mvp
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
