@@ -8,6 +8,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import urlopen
+from urllib.parse import quote
 
 from server.pars_node import SearchIndex, make_handler, normalize_text, tokenize
 
@@ -97,7 +98,7 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(health["status"], "ok")
         self.assertEqual(health["documents"], 1)
 
-        with urlopen(self.base + "/search?q=" + "جست‌وجوی", timeout=3) as response:
+        with urlopen(self.base + "/search?q=" + quote("جست‌وجوی"), timeout=3) as response:
             result = json.loads(response.read().decode("utf-8"))
         self.assertEqual(result["count"], 1)
         self.assertEqual(result["results"][0]["title"], "جست‌وجوی محلی")
