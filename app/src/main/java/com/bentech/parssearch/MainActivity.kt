@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.bentech.parssearch.data.ArchiveEntry
 import com.bentech.parssearch.data.ArchiveTransferCodec
+import com.bentech.parssearch.data.RemoteDocument
+import com.bentech.parssearch.data.RemoteSearchClient
+import com.bentech.parssearch.data.RemoteSearchResult
 import com.bentech.parssearch.data.SearchDocument
 import com.bentech.parssearch.data.SearchRepository
 import kotlinx.coroutines.Dispatchers
@@ -110,7 +113,19 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
     var refreshKey by remember { mutableIntStateOf(0) }
     var results by remember { mutableStateOf<List<SearchDocument>>(emptyList()) }
     var selected by remember { mutableStateOf<SearchDocument?>(null) }
+    var selectedRemote by remember { mutableStateOf<RemoteDocument?>(null) }
     var showWebSettings by remember { mutableStateOf(false) }
+    var showNodeSettings by remember { mutableStateOf(false) }
+    var nodeTemplate by remember {
+        mutableStateOf(
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("node_template", "") ?: ""
+        )
+    }
+    var nodeTemplateDraft by remember { mutableStateOf(nodeTemplate) }
+    var remoteResults by remember { mutableStateOf<List<RemoteSearchResult>>(emptyList()) }
+    var remoteLoading by remember { mutableStateOf(false) }
+    var remoteQuery by remember { mutableStateOf("") }
     var webTemplate by remember {
         mutableStateOf(
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -121,6 +136,10 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
 
     LaunchedEffect(query, savedOnly, refreshKey) {
         results = withContext(Dispatchers.IO) { repository.search(query, savedOnly) }
+    }
+    LaunchedEffect(query) {
+        remoteResults = emptyList()
+        remoteQuery = ""
     }
 
     var pendingRestore by remember { mutableStateOf<List<ArchiveEntry>?>(null) }
@@ -229,6 +248,31 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                             refreshKey++
                         }
                     )
+                } else if (selectedRemote != null) {
+                    RemoteDocumentDetail(
+                        document = selectedRemote!!,
+                        onBack = { selectedRemote = null },
+                        onSave = { remote ->
+                            scope.launch {
+                                val result = runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        repository.addDocument(
+                                            remote.title,
+                                            remote.category,
+                                            remote.body + "\n\nنشانی منبع: " + remote.url
+                                        )
+                                    }
+                                }
+                                selectedRemote = null
+                                result.onSuccess {
+                                    refreshKey++
+                                    snackbar.showSnackbar("مطلب شبکه برای مطالعه آفلاین ذخیره شد.")
+                                }.onFailure {
+                                    snackbar.showSnackbar(it.message ?: "ذخیره مطلب ناموفق بود.")
+                                }
+                            }
+                        }
+                    )
                 } else {
                     Column(
                         modifier = Modifier.fillMaxSize().padding(padding)
@@ -314,6 +358,61 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                                 onClick = {
                                     if (query.isBlank()) {
                                         scope.launch { snackbar.showSnackbar("ابتدا عبارت جست‌وجو را وارد کن.") }
+                                    } else if (nodeTemplate.isBlank()) {
+                                        nodeTemplateDraft = nodeTemplate
+                                        showNodeSettings = true
+                                    } else {
+                                        val requestedQuery = query
+                                        scope.launch {
+                                            remoteLoading = true
+                                            val outcome = runCatching {
+                                                withContext(Dispatchers.IO) {
+                                                    RemoteSearchClient.search(nodeTemplate, requestedQuery)
+                                                }
+                                            }
+                                            remoteLoading = false
+                                            if (query == requestedQuery) {
+                                                outcome.onSuccess { found ->
+                                                    remoteResults = found
+                                                    remoteQuery = requestedQuery
+                                                    if (found.isEmpty()) {
+                                                        snackbar.showSnackbar("در سرویس شبکه نتیجه‌ای پیدا نشد.")
+                                                    }
+                                                }.onFailure {
+                                                    snackbar.showSnackbar(
+                                                        it.message ?: "ارتباط با موتور شبکه ناموفق بود."
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !remoteLoading,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text(if (remoteLoading) "در حال جست‌وجو…" else "جست‌وجو در شبکه محلی")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    nodeTemplateDraft = nodeTemplate
+                                    showNodeSettings = true
+                                },
+                                shape = RoundedCornerShape(14.dp)
+                            ) { Text("تنظیم سرور") }
+                        }
+                        if (remoteLoading) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (query.isBlank()) {
+                                        scope.launch { snackbar.showSnackbar("ابتدا عبارت جست‌وجو را وارد کن.") }
                                     } else {
                                         // Open the configured endpoint even on local-only networks.
                                         val target = webTemplate.replace("{query}", Uri.encode(query))
@@ -355,7 +454,7 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                         }
                         Spacer(Modifier.height(8.dp))
 
-                        if (results.isEmpty()) {
+                        if (results.isEmpty() && remoteResults.isEmpty()) {
                             EmptyState(
                                 savedOnly = savedOnly,
                                 query = query,
@@ -377,11 +476,43 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                                         }
                                     )
                                 }
+                                if (remoteResults.isNotEmpty()) {
+                                    item {
+                                        Text(
+                                            "نتایج شبکه محلی برای «$remoteQuery»",
+                                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    items(remoteResults, key = { "node-${it.url}" }) { remote ->
+                                        RemoteResultCard(
+                                            result = remote,
+                                            onOpen = {
+                                                scope.launch {
+                                                    remoteLoading = true
+                                                    val outcome = runCatching {
+                                                        withContext(Dispatchers.IO) {
+                                                            RemoteSearchClient.fetchDocument(remote.url)
+                                                        }
+                                                    }
+                                                    remoteLoading = false
+                                                    outcome.onSuccess { selectedRemote = it }
+                                                        .onFailure {
+                                                            snackbar.showSnackbar(
+                                                                it.message ?: "بازکردن مطلب شبکه ناموفق بود."
+                                                            )
+                                                        }
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
 
                         Text(
-                            "نسخه ۰٫۳ • جست‌وجوی محلی مستقل از اینترنت",
+                            "نسخه ۰٫۴ • جست‌وجوی آفلاین و شبکه محلی",
                             modifier = Modifier.fillMaxWidth(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
@@ -429,6 +560,52 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
             },
             dismissButton = {
                 TextButton(onClick = { showWebSettings = false }) { Text("انصراف") }
+            }
+        )
+    }
+
+    if (showNodeSettings) {
+        AlertDialog(
+            onDismissRequest = { showNodeSettings = false },
+            title = { Text("تنظیم موتور جست‌وجوی محلی") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("نشانی API باید به مسیر /search برسد و پارامتر q را با {query} دریافت کند.")
+                    OutlinedTextField(
+                        value = nodeTemplateDraft,
+                        onValueChange = { nodeTemplateDraft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        label = { Text("نشانی جست‌وجوی شبکه") },
+                        placeholder = { Text("http://192.168.1.10:8765/search?q={query}") }
+                    )
+                    Text(
+                        "HTTP فقط برای میزبان‌های شبکه خصوصی یا نام‌های محلی پذیرفته می‌شود. " +
+                            "از این حالت فقط روی Wi-Fi مورداعتماد استفاده کن.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val validation = runCatching {
+                        RemoteSearchClient.validateTemplate(nodeTemplateDraft.trim())
+                    }
+                    validation.onSuccess {
+                        nodeTemplate = nodeTemplateDraft.trim()
+                        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit().putString("node_template", nodeTemplate).apply()
+                        showNodeSettings = false
+                    }.onFailure {
+                        scope.launch {
+                            snackbar.showSnackbar(it.message ?: "نشانی سرور معتبر نیست.")
+                        }
+                    }
+                }) { Text("ذخیره") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNodeSettings = false }) { Text("انصراف") }
             }
         )
     }
@@ -512,6 +689,63 @@ private fun DocumentCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.secondary
             )
+        }
+    }
+}
+
+@Composable
+private fun RemoteResultCard(result: RemoteSearchResult, onOpen: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(15.dp)) {
+            Text(result.title, fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium)
+            if (result.category.isNotBlank()) {
+                Text(result.category, color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            if (result.snippet.isNotBlank()) {
+                Spacer(Modifier.height(5.dp))
+                Text(result.snippet, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.secondary)
+            }
+            if (result.source.isNotBlank()) {
+                Text(result.source, modifier = Modifier.padding(top = 7.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteDocumentDetail(
+    document: RemoteDocument,
+    onBack: () -> Unit,
+    onSave: (RemoteDocument) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().padding(18.dp)) {
+        TextButton(onClick = onBack) { Text("← بازگشت به نتایج") }
+        Spacer(Modifier.height(12.dp))
+        Text(document.category, color = MaterialTheme.colorScheme.primary)
+        Text(document.title, style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold)
+        if (document.source.isNotBlank()) {
+            Text(document.source, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary)
+        }
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = { onSave(document) }, shape = RoundedCornerShape(14.dp)) {
+            Text("ذخیره برای مطالعه آفلاین")
+        }
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider()
+        Spacer(Modifier.height(12.dp))
+        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Text(document.body, style = MaterialTheme.typography.bodyLarge)
         }
     }
 }

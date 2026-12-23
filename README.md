@@ -1,21 +1,53 @@
 # PARS Search
 
-**PARS Search** is an offline-first Android search companion. It is not a full-web crawler or a replacement for Google. Its purpose is to keep a useful local search archive available when public internet access is slow, restricted, or absent.
+**PARS Search** is an offline-first Android search app plus an optional local-network search node. The Android app keeps its own searchable archive and can query a small server running on a computer inside the same Wi-Fi/LAN. It does not depend on Google or public internet for local-network results.
 
-## Current release: 0.3.0
+## Current release: 0.4.0
 
-- Persian RTL interface with a dark theme.
-- Local SQLite database with an FTS4 full-text index.
-- Relevance ranking that favors title and category matches.
+- Persian RTL Android interface with a dark theme.
+- Local SQLite database with an FTS4 full-text index and relevance ranking.
 - Persian/Arabic character normalization (ي/ی, ك/ک), diacritic cleanup, and ZWNJ-aware tokenization.
-- Built-in Persian starter knowledge.
-- Import UTF-8 text files, then search and read them offline.
+- Built-in Persian starter knowledge and importable offline packs.
+- Import UTF-8 text files, search and read them offline.
 - Bookmark, share, and delete imported content.
-- Export a complete archive backup as JSON.
-- Restore a backup after an explicit replacement confirmation.
-- Import additive, versioned offline knowledge packs; exact title/category duplicates are skipped.
+- Complete JSON archive backup and restore, with confirmation before replacing current data.
+- Native local-network search API client: in-app result cards, full article retrieval, and save-for-offline.
 - Network-presence indicator that does not confuse a local network with public internet access.
-- Configurable web-search URL template opened in the external browser. A local intranet search endpoint can be configured when one is available.
+- Separate browser-based web-search fallback.
+
+## Run a local search node
+
+The optional node runs on a computer inside the same trusted network as the Android phone. It indexes the included knowledge pack plus local text, Markdown, and HTML files. It does not crawl arbitrary websites.
+
+From the repository root with Python 3.10+:
+
+```bash
+python server/pars_node.py
+```
+
+By default it listens only on `127.0.0.1:8765`. To allow a phone on the same trusted Wi-Fi/LAN to reach it:
+
+```bash
+python server/pars_node.py --host 0.0.0.0 --port 8765
+```
+
+Add local text files under `server/content/` and restart the node to index them. More packs can be supplied with repeated `--pack` arguments.
+
+In PARS Search, choose **تنظیم سرور** and set the local API template to:
+
+```
+http://COMPUTER-LAN-IP:8765/search?q={query}
+```
+
+For example:
+
+```
+http://192.168.1.20:8765/search?q={query}
+```
+
+The phone and computer must be on the same LAN. No public internet is required. After searching, tap a result to read its full text inside the app, then choose **ذخیره برای مطالعه آفلاین** to add it to the phone's local archive.
+
+See [server/README.md](server/README.md) for API details and network safety notes.
 
 ## Offline knowledge pack
 
@@ -23,29 +55,7 @@ A starter pack with 20 original Persian articles is included at:
 
 `offline-packs/persian-foundations.v1.json`
 
-To add it to the app:
-
-1. Download the JSON file from the repository to the phone.
-2. Open PARS Search.
-3. Choose **بازیابی / بسته دانش** and select the downloaded JSON file.
-4. The pack is added to the local archive. Existing title/category duplicates are skipped.
-
-A knowledge pack uses this JSON format:
-
-```json
-{
-  "format": "pars-search-pack",
-  "version": 1,
-  "title": "Pack title",
-  "documents": [
-    {
-      "title": "Article title",
-      "category": "Category",
-      "body": "Article text"
-    }
-  ]
-}
-```
+To add it to the phone, download the JSON file, open PARS Search, choose **بازیابی / بسته دانش**, and select the file. The app adds its content to the local archive and skips exact title/category duplicates.
 
 ## Backup and restore
 
@@ -55,39 +65,44 @@ Use **تهیه پشتیبان** to export the complete local archive, including 
 
 ## Resilience model
 
-1. **No network:** built-in knowledge, imported text, bookmarks, and search remain available.
-2. **Local network only:** configure a reachable internal search URL template; the app opens it in the browser without requiring public-internet validation.
-3. **Internet available:** the configured search provider opens in the browser.
+1. **No network:** built-in knowledge, imported text, bookmarks, and saved articles remain searchable.
+2. **Local network only:** the app queries a reachable PARS Search Node over the private network and displays its results inside the app.
+3. **Internet available:** the local node still works; the separate browser-search action can open a configured web provider.
 
-The network indicator only detects an active network connection. It cannot prove that a particular search provider is reachable. The app does not download remote pages into its own index yet. Its guaranteed offline scope is the content already stored on the device.
+The local node is read-only and has no web crawler or admin endpoint. It indexes only the knowledge packs and files supplied to it. Its HTTP mode is intended for trusted private networks; do not expose it through public port forwarding. The Android client only permits plain HTTP for private/local hosts and requires HTTPS for public hosts.
 
-A full-web search engine requires separate crawling, indexing, ranking, hosting, and ongoing operations. Those services are intentionally outside this Android-only milestone.
+A full-web search engine requires separate crawling, indexing, ranking, hosting, and ongoing operations. These are future components, not capabilities claimed by this release.
 
 ## Build and verification
 
-GitHub Actions installs JDK 17, Android SDK platform 35, and Gradle 8.9, runs JVM unit tests, builds the Android debug APK, and uploads it as an artifact.
+GitHub Actions runs the Python local-node tests, Kotlin unit tests, builds the Android debug APK, and uploads a CI artifact.
 
-For local builds with Gradle 8.9 installed:
+For local Android builds with Gradle 8.9 installed:
 
 ```bash
 gradle test
 gradle :app:assembleDebug
 ```
 
-APK output: `app/build/outputs/apk/debug/app-debug.apk`
+For the Python node tests:
+
+```bash
+python -m unittest discover -s server/tests -v
+```
 
 ## Privacy
 
-- Local search and ranking are processed on-device.
-- Imported text and archive data are stored in the app's private SQLite database.
-- Web searches leave the app through the browser and configured provider, so its privacy policy applies.
-- The app does not require an account or app-specific backend.
+- Local archive searches and ranking run on-device.
+- The local node receives the query over the configured network.
+- On a private HTTP LAN, query traffic is not encrypted. Use a trusted network and avoid sensitive queries.
+- Imported text and saved articles are stored in the app's private SQLite database.
+- Browser searches leave the app through the external browser and configured provider.
+- The app requires no account and no app-specific cloud backend.
 - Manual backups are not encrypted.
 
 ## Next engineering milestones
 
-- Android instrumentation tests for database migrations and restore transactions.
-- Offline HTML/article reader and a safe saved-page pipeline.
-- Incremental sync with a configurable local-network search service.
-- Signed, versioned knowledge packs with optional checksums.
-- Backup encryption and recovery-key design.
+- Android instrumentation tests for FTS4 migrations and restore transactions.
+- Signed knowledge packs and encrypted backup export.
+- Optional authenticated local-node access for shared or less-trusted networks.
+- Incremental indexing and controlled connectors for selected intranet sources.
