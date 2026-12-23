@@ -1,9 +1,8 @@
 name: Motivation Bot - Daily Delivery
 
 on:
+  # Scheduled runs are paused until the required Supabase secrets are configured.
   workflow_dispatch:
-  schedule:
-    - cron: "*/5 * * * *"
 
 permissions:
   contents: read
