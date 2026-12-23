@@ -31,10 +31,15 @@ object RemoteSearchClient {
     private const val MAX_RESULTS = 50
 
     fun validateTemplate(template: String) {
-        require(template.contains("{query}")) {
-            "نشانی باید شامل جایگزین {query} باشد."
+        require(template.contains("{query}") &&
+            template.indexOf("{query}") == template.lastIndexOf("{query}")) {
+            "نشانی باید دقیقاً یک جایگزین {query} داشته باشد."
         }
-        validateUrl(template.replace("{query}", "test"))
+        val example = Uri.parse(template.replace("{query}", "test"))
+        require(example.getQueryParameter("q") == "test") {
+            "عبارت جست‌وجو باید در پارامتر q قرار بگیرد."
+        }
+        validateUrl(example.toString())
     }
 
     fun search(template: String, query: String): List<RemoteSearchResult> {
