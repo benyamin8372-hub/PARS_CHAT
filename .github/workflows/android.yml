@@ -1,0 +1,36 @@
+name: Android Debug APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/pars-search-mvp
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Build debug APK
+        run: |
+          chmod +x ./gradlew 2>/dev/null || true
+          if [ -f ./gradlew ]; then ./gradlew :app:assembleDebug; else
+            echo "Gradle wrapper is not present yet. Add wrapper files before building."
+            exit 1
+          fi
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pars-search-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
