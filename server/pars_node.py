@@ -16,7 +16,7 @@ import time
 from collections import defaultdict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 MAX_FILE_BYTES = 1_500_000
 MAX_QUERY_LENGTH = 180
@@ -77,10 +77,18 @@ class SearchIndex:
                 USING fts5(doc_id UNINDEXED, title, category, body)
             """)
 
-    def connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def connect(self):
         db = sqlite3.connect(self.database_path, timeout=10)
         db.row_factory = sqlite3.Row
-        return db
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     def add_document(self, title: str, category: str, body: str, source: str) -> int:
         title = title.strip()[:180]
@@ -115,9 +123,9 @@ class SearchIndex:
             return doc_id
 
     def index_pack(self, pack_path: Path) -> int:
-        raw = pack_path.read_bytes()
-        if len(raw) > 20 * 1024 * 1024:
+        if pack_path.stat().st_size > 20 * 1024 * 1024:
             raise ValueError(f"knowledge pack too large: {pack_path}")
+        raw = pack_path.read_bytes()
         payload = json.loads(raw.decode("utf-8"))
         if payload.get("format") != "pars-search-pack" or payload.get("version") != 1:
             raise ValueError(f"unsupported knowledge pack: {pack_path}")
@@ -144,7 +152,7 @@ class SearchIndex:
         count = 0
         allowed = {".txt", ".md", ".html", ".htm"}
         for path in sorted(content_dir.rglob("*")):
-            if not path.is_file() or path.suffix.lower() not in allowed:
+            if path.is_symlink() or not path.is_file() or path.suffix.lower() not in allowed:
                 continue
             raw = path.read_bytes()
             if len(raw) > MAX_FILE_BYTES:
