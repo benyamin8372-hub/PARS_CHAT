@@ -29,6 +29,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test local search node
+        run: python -m unittest discover -s server/tests -v
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
