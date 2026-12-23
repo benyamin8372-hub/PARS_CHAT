@@ -21,4 +21,25 @@ class SearchNormalizerTest {
     fun duplicateWordsAreRemovedFromTokens() {
         assertEquals(listOf("شبکه"), SearchNormalizer.tokens("شبکه شبکه"))
     }
+
+    @Test
+    fun diacriticsAndTatweelDoNotAffectSearch() {
+        assertEquals(
+            SearchNormalizer.normalize("الرَّحْمَٰن"),
+            SearchNormalizer.normalize("الرحمن")
+        )
+    }
+
+    @Test
+    fun punctuationSeparatesWordsWithoutChangingTheirText() {
+        assertEquals(
+            listOf("شبکه", "داخلی"),
+            SearchNormalizer.tokens("شبکه، داخلی!")
+        )
+    }
+
+    @Test
+    fun englishSearchTokensAreLowercased() {
+        assertEquals(listOf("sqlite", "android"), SearchNormalizer.tokens("SQLite ANDROID"))
+    }
 }
