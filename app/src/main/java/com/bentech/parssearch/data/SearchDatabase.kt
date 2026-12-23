@@ -165,7 +165,7 @@ class SearchDatabase(context: Context) :
         }
 
         // Search terms are generated from letters and digits only by SearchNormalizer.
-        val matchExpression = tokens.joinToString(" OR ")
+        val matchExpression = tokens.joinToString(" OR ") { "\"$it\"" }
         val favoriteClause = if (onlyBookmarked) " AND d.bookmarked = 1" else ""
         val sql = """
             SELECT d.id, d.title, d.category, d.body, d.bookmarked, d.created_at, d.origin
