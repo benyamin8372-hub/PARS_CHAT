@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.bentech.parssearch.data.ArchiveEntry
 import com.bentech.parssearch.data.ArchiveTransferCodec
+import com.bentech.parssearch.data.RemoteDocument
 import com.bentech.parssearch.data.RemoteSearchClient
 import com.bentech.parssearch.data.RemoteSearchResult
 import com.bentech.parssearch.data.SearchDocument
@@ -112,6 +113,7 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
     var refreshKey by remember { mutableIntStateOf(0) }
     var results by remember { mutableStateOf<List<SearchDocument>>(emptyList()) }
     var selected by remember { mutableStateOf<SearchDocument?>(null) }
+    var selectedRemote by remember { mutableStateOf<RemoteDocument?>(null) }
     var showWebSettings by remember { mutableStateOf(false) }
     var showNodeSettings by remember { mutableStateOf(false) }
     var nodeTemplate by remember {
@@ -244,6 +246,31 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                             scope.launch(Dispatchers.IO) { repository.deleteDocument(it.id) }
                             selected = null
                             refreshKey++
+                        }
+                    )
+                } else if (selectedRemote != null) {
+                    RemoteDocumentDetail(
+                        document = selectedRemote!!,
+                        onBack = { selectedRemote = null },
+                        onSave = { remote ->
+                            scope.launch {
+                                val result = runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        repository.addDocument(
+                                            remote.title,
+                                            remote.category,
+                                            remote.body + "\n\nنشانی منبع: " + remote.url
+                                        )
+                                    }
+                                }
+                                selectedRemote = null
+                                result.onSuccess {
+                                    refreshKey++
+                                    snackbar.showSnackbar("مطلب شبکه برای مطالعه آفلاین ذخیره شد.")
+                                }.onFailure {
+                                    snackbar.showSnackbar(it.message ?: "ذخیره مطلب ناموفق بود.")
+                                }
+                            }
                         }
                     )
                 } else {
@@ -459,7 +486,26 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                                         )
                                     }
                                     items(remoteResults, key = { "node-${it.url}" }) { remote ->
-                                        RemoteResultCard(result = remote)
+                                        RemoteResultCard(
+                                            result = remote,
+                                            onOpen = {
+                                                scope.launch {
+                                                    remoteLoading = true
+                                                    val outcome = runCatching {
+                                                        withContext(Dispatchers.IO) {
+                                                            RemoteSearchClient.fetchDocument(remote.url)
+                                                        }
+                                                    }
+                                                    remoteLoading = false
+                                                    outcome.onSuccess { selectedRemote = it }
+                                                        .onFailure {
+                                                            snackbar.showSnackbar(
+                                                                it.message ?: "بازکردن مطلب شبکه ناموفق بود."
+                                                            )
+                                                        }
+                                                }
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -648,16 +694,9 @@ private fun DocumentCard(
 }
 
 @Composable
-private fun RemoteResultCard(result: RemoteSearchResult) {
-    val context = LocalContext.current
+private fun RemoteResultCard(result: RemoteSearchResult, onOpen: () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth().clickable {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(result.url)))
-            } catch (_: ActivityNotFoundException) {
-                // There may be no browser available for this result.
-            }
-        },
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
@@ -678,6 +717,35 @@ private fun RemoteResultCard(result: RemoteSearchResult) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.secondary)
             }
+        }
+    }
+}
+
+@Composable
+private fun RemoteDocumentDetail(
+    document: RemoteDocument,
+    onBack: () -> Unit,
+    onSave: (RemoteDocument) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().padding(18.dp)) {
+        TextButton(onClick = onBack) { Text("← بازگشت به نتایج") }
+        Spacer(Modifier.height(12.dp))
+        Text(document.category, color = MaterialTheme.colorScheme.primary)
+        Text(document.title, style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold)
+        if (document.source.isNotBlank()) {
+            Text(document.source, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary)
+        }
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = { onSave(document) }, shape = RoundedCornerShape(14.dp)) {
+            Text("ذخیره برای مطالعه آفلاین")
+        }
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider()
+        Spacer(Modifier.height(12.dp))
+        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Text(document.body, style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
