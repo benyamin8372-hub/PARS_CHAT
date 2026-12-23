@@ -152,6 +152,8 @@ class SearchIndex:
         count = 0
         allowed = {".txt", ".md", ".html", ".htm"}
         for path in sorted(content_dir.rglob("*")):
+            if count >= MAX_DOCUMENTS:
+                break
             if path.is_symlink() or not path.is_file() or path.suffix.lower() not in allowed:
                 continue
             raw = path.read_bytes()
@@ -311,8 +313,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the PARS Search local-network node")
     parser.add_argument("--host", default="127.0.0.1", help="Use 0.0.0.0 only on a trusted LAN")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--db", type=Path, default=Path(__file__).parent / "data" / "pars-node.sqlite3")
-    parser.add_argument("--content", type=Path, default=Path(__file__).parent / "content")
+    parser.add_argument("--db", type=Path, default=Path(__file__).resolve().parent / "data" / "pars-node.sqlite3")
+    parser.add_argument("--content", type=Path, default=Path(__file__).resolve().parent / "content")
     parser.add_argument(
         "--pack",
         action="append",
