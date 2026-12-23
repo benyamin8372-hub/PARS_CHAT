@@ -18,7 +18,7 @@ data class SearchDocument(
 )
 
 class SearchDatabase(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "pars_search.db", null, 1) {
+    SQLiteOpenHelper(context.applicationContext, "pars_search.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -36,11 +36,41 @@ class SearchDatabase(context: Context) :
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX idx_documents_created ON documents(created_at DESC)")
+        createSearchIndex(db)
         seed(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Add explicit migrations here when the schema changes.
+        if (oldVersion < 2) {
+            createSearchIndex(db)
+            indexExistingDocuments(db)
+        }
+    }
+
+    private fun createSearchIndex(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts " +
+                "USING fts4(doc_id, title, category, body, notindexed=doc_id)"
+        )
+    }
+
+    private fun indexExistingDocuments(db: SQLiteDatabase) {
+        db.delete("documents_fts", null, null)
+        db.query(
+            "documents",
+            arrayOf("id", "title", "category", "body"),
+            null, null, null, null, null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                insertSearchIndex(
+                    db,
+                    cursor.getLong(cursor.getColumnIndexOrThrow("id")),
+                    cursor.getString(cursor.getColumnIndexOrThrow("title")),
+                    cursor.getString(cursor.getColumnIndexOrThrow("category")),
+                    cursor.getString(cursor.getColumnIndexOrThrow("body"))
+                )
+            }
+        }
     }
 
     private fun seed(db: SQLiteDatabase) {
@@ -71,77 +101,183 @@ class SearchDatabase(context: Context) :
 
     private data class Seed(val title: String, val category: String, val body: String)
 
+    private fun insertSearchIndex(
+        db: SQLiteDatabase,
+        id: Long,
+        title: String,
+        category: String,
+        body: String
+    ) {
+        val values = ContentValues().apply {
+            put("doc_id", id)
+            put("title", SearchNormalizer.normalize(title))
+            put("category", SearchNormalizer.normalize(category))
+            put("body", SearchNormalizer.normalize(body))
+        }
+        db.insertOrThrow("documents_fts", null, values)
+    }
+
     private fun insertDocument(
         db: SQLiteDatabase,
         title: String,
         category: String,
         body: String,
-        origin: String
+        origin: String,
+        bookmarked: Boolean = false,
+        createdAt: Long = System.currentTimeMillis()
     ): Long {
         val values = ContentValues().apply {
             put("title", title)
             put("category", category)
             put("body", body)
             put("searchable", SearchNormalizer.normalize(title + " " + category + " " + body))
-            put("bookmarked", 0)
-            put("created_at", System.currentTimeMillis())
+            put("bookmarked", if (bookmarked) 1 else 0)
+            put("created_at", createdAt)
             put("origin", origin)
         }
-        return db.insertOrThrow("documents", null, values)
+        val id = db.insertOrThrow("documents", null, values)
+        insertSearchIndex(db, id, title, category, body)
+        return id
     }
 
     fun addDocument(title: String, category: String, body: String, origin: String = "import"): Long {
         val cleanTitle = title.trim().ifBlank { "مطلب بدون عنوان" }.take(180)
         val cleanBody = body.trim().take(500_000)
         require(cleanBody.isNotBlank()) { "متن فایل خالی است." }
-        return insertDocument(writableDatabase, cleanTitle, category, cleanBody, origin)
+        return insertDocument(writableDatabase, cleanTitle, category.take(80), cleanBody, origin)
     }
 
     fun search(query: String, onlyBookmarked: Boolean = false): List<SearchDocument> {
         val db = readableDatabase
         val tokens = SearchNormalizer.tokens(query).take(8)
-        val clauses = mutableListOf<String>()
-        val args = mutableListOf<String>()
-
-        if (tokens.isNotEmpty()) {
-            clauses += "(" + tokens.joinToString(" OR ") { "searchable LIKE ?" } + ")"
-            tokens.forEach { args += "%$it%" }
-        }
-        if (onlyBookmarked) clauses += "bookmarked = 1"
-
-        val selection = clauses.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
         val docs = mutableListOf<SearchDocument>()
-        db.query(
-            "documents",
-            arrayOf("id", "title", "category", "body", "bookmarked", "created_at", "origin"),
-            selection,
-            args.toTypedArray().takeIf { args.isNotEmpty() },
-            null, null, "created_at DESC", "2000"
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val doc = cursor.toDocument()
-                val title = SearchNormalizer.normalize(doc.title)
-                val category = SearchNormalizer.normalize(doc.category)
-                val body = SearchNormalizer.normalize(doc.body)
-                var score = 0
-                var matches = 0
-                tokens.forEach { token ->
-                    val inTitle = title.contains(token)
-                    val inCategory = category.contains(token)
-                    val inBody = body.contains(token)
-                    if (inTitle || inCategory || inBody) matches++
-                    if (inTitle) score += 10 + if (title.startsWith(token)) 4 else 0
-                    if (inCategory) score += 5
-                    if (inBody) score += 1
-                }
-                if (tokens.isNotEmpty() && matches == tokens.size) score += 8
-                if (tokens.isEmpty() || score > 0) docs += doc.copy(score = score)
+
+        if (tokens.isEmpty()) {
+            db.query(
+                "documents",
+                arrayOf("id", "title", "category", "body", "bookmarked", "created_at", "origin"),
+                if (onlyBookmarked) "bookmarked = 1" else null,
+                null, null, null, "created_at DESC", "2000"
+            ).use { cursor ->
+                while (cursor.moveToNext()) docs += cursor.toDocument()
             }
+            return docs
         }
-        return if (tokens.isEmpty()) docs else docs.sortedWith(
+
+        // Search terms are generated from letters and digits only by SearchNormalizer.
+        val matchExpression = tokens.joinToString(" OR ")
+        val favoriteClause = if (onlyBookmarked) " AND d.bookmarked = 1" else ""
+        val sql = """
+            SELECT d.id, d.title, d.category, d.body, d.bookmarked, d.created_at, d.origin
+            FROM documents_fts
+            INNER JOIN documents d ON d.id = CAST(documents_fts.doc_id AS INTEGER)
+            WHERE documents_fts MATCH ?$favoriteClause
+            ORDER BY d.created_at DESC
+            LIMIT 2000
+        """.trimIndent()
+        db.rawQuery(sql, arrayOf(matchExpression)).use { cursor ->
+            while (cursor.moveToNext()) docs += cursor.toDocument()
+        }
+
+        return docs.mapNotNull { doc ->
+            val title = SearchNormalizer.normalize(doc.title)
+            val category = SearchNormalizer.normalize(doc.category)
+            val body = SearchNormalizer.normalize(doc.body)
+            var score = 0
+            var matches = 0
+            tokens.forEach { token ->
+                val inTitle = title.contains(token)
+                val inCategory = category.contains(token)
+                val inBody = body.contains(token)
+                if (inTitle || inCategory || inBody) matches++
+                if (inTitle) score += 10 + if (title.startsWith(token)) 4 else 0
+                if (inCategory) score += 5
+                if (inBody) score += 1
+            }
+            if (matches == tokens.size) score += 8
+            if (score > 0) doc.copy(score = score) else null
+        }.sortedWith(
             compareByDescending<SearchDocument> { it.score }
                 .thenByDescending { it.createdAt }
         )
+    }
+
+    fun exportEntries(): List<ArchiveEntry> {
+        val entries = mutableListOf<ArchiveEntry>()
+        readableDatabase.query(
+            "documents",
+            arrayOf("title", "category", "body", "bookmarked", "created_at", "origin"),
+            null, null, null, null, "created_at ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                entries += ArchiveEntry(
+                    title = cursor.getString(cursor.getColumnIndexOrThrow("title")),
+                    category = cursor.getString(cursor.getColumnIndexOrThrow("category")),
+                    body = cursor.getString(cursor.getColumnIndexOrThrow("body")),
+                    bookmarked = cursor.getInt(cursor.getColumnIndexOrThrow("bookmarked")) == 1,
+                    createdAt = cursor.getLong(cursor.getColumnIndexOrThrow("created_at")),
+                    origin = cursor.getString(cursor.getColumnIndexOrThrow("origin"))
+                )
+            }
+        }
+        return entries
+    }
+
+    fun restoreBackup(entries: List<ArchiveEntry>) {
+        require(entries.isNotEmpty()) { "فایل پشتیبان خالی است." }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("documents_fts", null, null)
+            db.delete("documents", null, null)
+            entries.forEach { entry ->
+                insertDocument(
+                    db = db,
+                    title = entry.title,
+                    category = entry.category,
+                    body = entry.body,
+                    origin = entry.origin,
+                    bookmarked = entry.bookmarked,
+                    createdAt = entry.createdAt
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun importKnowledgePack(entries: List<ArchiveEntry>): Int {
+        val db = writableDatabase
+        var inserted = 0
+        db.beginTransaction()
+        try {
+            entries.forEach { entry ->
+                val exists = db.query(
+                    "documents",
+                    arrayOf("id"),
+                    "title = ? AND category = ?",
+                    arrayOf(entry.title, entry.category),
+                    null, null, null, "1"
+                ).use { it.moveToFirst() }
+                if (!exists) {
+                    insertDocument(
+                        db = db,
+                        title = entry.title,
+                        category = entry.category,
+                        body = entry.body,
+                        origin = "pack",
+                        bookmarked = false,
+                        createdAt = entry.createdAt
+                    )
+                    inserted++
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return inserted
     }
 
     fun toggleBookmark(id: Long) {
@@ -151,8 +287,18 @@ class SearchDatabase(context: Context) :
         )
     }
 
-    fun deleteDocument(id: Long): Int =
-        writableDatabase.delete("documents", "id = ? AND origin != 'builtin'", arrayOf(id.toString()))
+    fun deleteDocument(id: Long): Int {
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            db.delete("documents_fts", "doc_id = ?", arrayOf(id.toString()))
+            val deleted = db.delete("documents", "id = ? AND origin != 'builtin'", arrayOf(id.toString()))
+            db.setTransactionSuccessful()
+            deleted
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     private fun Cursor.toDocument(): SearchDocument = SearchDocument(
         id = getLong(getColumnIndexOrThrow("id")),
@@ -172,4 +318,7 @@ class SearchRepository(context: Context) {
         database.addDocument(title, category, body)
     fun toggleBookmark(id: Long) = database.toggleBookmark(id)
     fun deleteDocument(id: Long) = database.deleteDocument(id)
+    fun exportEntries() = database.exportEntries()
+    fun restoreBackup(entries: List<ArchiveEntry>) = database.restoreBackup(entries)
+    fun importKnowledgePack(entries: List<ArchiveEntry>) = database.importKnowledgePack(entries)
 }
