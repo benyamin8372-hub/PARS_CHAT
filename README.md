@@ -49,3 +49,15 @@ APK output: `app/build/outputs/apk/debug/app-debug.apk`
 - Optional local-network source connectors.
 - Safer in-app preview of trusted sources.
 - Backup and restore of the local archive.
+
+## Manual smoke test
+
+1. Install the debug APK on Android 7.0 or newer.
+2. Start the app in airplane mode and search for "SQLite" and "ایران".
+3. Search using Arabic letter variants such as "ك" and "ي"; results should still match Persian forms.
+4. Save a result, switch to "نشان‌شده‌ها", and verify it appears there.
+5. Import a small UTF-8 text file, enable airplane mode, and search for a word inside it.
+6. Open an imported item, share it, and delete it.
+7. Configure a reachable local or public search URL template containing `{query}`; web search opens in the external browser when a network is available.
+
+The app does not fetch remote pages into its own index yet. Its guaranteed offline search scope is the built-in knowledge pack plus text files imported by the user.
