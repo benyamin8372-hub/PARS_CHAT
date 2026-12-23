@@ -1,11 +1,51 @@
-# پروژه جدید اندروید
+# PARS Search
 
-این مخزن برای ساخت یک برنامه اندرویدی جدید از صفر آماده شده است.
+**PARS Search** is an offline-first Android search companion. It is not a full-web crawler or a replacement for Google. Its first milestone focuses on reliable local search when connectivity is slow, restricted, or absent.
 
-## وضعیت
-- کدهای پروژه قبلی از شاخه اصلی کنار گذاشته شده‌اند.
-- نسخه قبلی در شاخه `backup/pre-cleanup-2026-12-24` نگهداری می‌شود.
-- مشخصات و معماری برنامه جدید پس از تعیین نیازمندی‌ها اضافه خواهد شد.
+## Current MVP (0.2.0)
 
-## شروع کار
-ابتدا هدف برنامه، قابلیت‌های اصلی، طراحی رابط کاربری و روش ذخیره‌سازی داده‌ها مشخص می‌شوند. سپس ساختار Android پروژه ایجاد و APK آزمایشی ساخته می‌شود.
+- Persian RTL interface with a dark theme.
+- Local SQLite database seeded with a small, original Persian knowledge pack.
+- Search over titles, categories, and body text with relevance scoring.
+- Persian/Arabic character normalization (ي/ی, ك/ک), diacritic cleanup, and ZWNJ-aware tokenization.
+- Save/bookmark documents.
+- Import plain-text, Markdown, HTML, and JSON text through Android's document picker.
+- Read imported content offline; delete imported documents.
+- Show a basic network availability indicator.
+- Open a configurable web-search URL template in the user's browser.
+
+## Resilience model
+
+1. **No network:** local knowledge and imported documents remain searchable.
+2. **Local network only:** locally hosted sources can be used by configuring a reachable web-search URL template, if that service is available on the local network.
+3. **Internet available:** the configured search provider opens in the browser.
+
+A network indicator cannot guarantee that a specific search provider is reachable. A real Google-scale search service requires a crawler, servers, indexing infrastructure, and ongoing operations. This Android app deliberately keeps local search independent of those services.
+
+## Build
+
+GitHub Actions installs JDK 17, Android SDK platform 35, and Gradle 8.9, runs unit tests, builds the debug APK, and uploads it as an artifact.
+
+For local builds with Gradle 8.9 installed:
+
+```bash
+gradle test
+gradle :app:assembleDebug
+```
+
+APK output: `app/build/outputs/apk/debug/app-debug.apk`
+
+## Privacy
+
+- Searches against the local archive are processed on-device.
+- Imported text is stored in the app's private SQLite database.
+- Web searches leave the app through the browser and configured provider, so its privacy policy applies.
+- The app does not require an account or app-specific backend.
+
+## Roadmap
+
+- Better indexing for large local collections.
+- Downloadable, versioned offline knowledge packs.
+- Optional local-network source connectors.
+- Safer in-app preview of trusted sources.
+- Backup and restore of the local archive.
