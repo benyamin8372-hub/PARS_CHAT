@@ -1,7 +1,0 @@
-name = "bentecth-ai"
-main = "src/index.js"
-compatibility_date = "2026-12-04"
-
-[[kv_namespaces]]
-binding = "STATE"
-id = "aee42626cbe54a43b3c205b5c40a8404"
