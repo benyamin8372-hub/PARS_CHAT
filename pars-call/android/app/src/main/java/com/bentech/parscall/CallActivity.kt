@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.livekit.android.RoomOptions
 import io.livekit.android.compose.local.RoomScope
+import io.livekit.android.compose.state.rememberConnectionState
 import io.livekit.android.compose.state.rememberTracks
 import io.livekit.android.compose.types.TrackReference
 import io.livekit.android.compose.ui.VideoTrackView
@@ -186,6 +187,19 @@ private fun ActiveCallScreen(
                 room.localParticipant.setCameraEnabled(cameraEnabled)
             }
 
+            val connectionState by rememberConnectionState()
+            val connectionLabel = when (connectionState.name.uppercase()) {
+                "CONNECTED" -> "تماس متصل است"
+                "CONNECTING" -> "در حال اتصال به تماس…"
+                "RECONNECTING" -> "ارتباط قطع شده؛ تلاش برای اتصال مجدد…"
+                else -> "اتصال برقرار نشده است"
+            }
+            val connectionColor = if (connectionState.name.equals("CONNECTED", true)) {
+                Color(0xFF72D7CF)
+            } else {
+                Color(0xFFFFC266)
+            }
+
             val trackReferences by rememberTracks(
                 sources = listOf(Track.Source.CAMERA, Track.Source.SCREEN_SHARE),
                 usePlaceholders = setOf(Track.Source.CAMERA),
@@ -204,8 +218,8 @@ private fun ActiveCallScreen(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "تماس زنده",
-                    color = Color(0xFF72D7CF),
+                    text = connectionLabel,
+                    color = connectionColor,
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
                 )
@@ -266,7 +280,11 @@ private fun ActiveCallScreen(
                         onClick = onLeave,
                         modifier = Modifier.weight(1f).height(50.dp),
                         shape = CircleShape,
-                    ) { Text("پایان تماس") }
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFB3261E),
+                            contentColor = Color.White,
+                        ),
+                    ) { Text("قطع تماس") }
                 }
             }
         }
