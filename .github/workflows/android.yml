@@ -35,6 +35,12 @@ jobs:
           python-version: '3.12'
       - name: Test local search node
         run: python -m unittest discover -s server/tests -v
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Test Cloudflare search gateway
+        run: node --test cloudflare/worker.test.mjs
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
