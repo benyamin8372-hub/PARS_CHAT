@@ -127,7 +127,7 @@ private fun ActiveCallScreen(
             connect = true,
             roomOptions = roomOptions,
             onError = { _, exception ->
-                onError(exception.message ?: "خطا در اتصال به اتاق تماس")
+                onError(exception?.message ?: "خطا در اتصال به اتاق تماس")
             },
         ) { room ->
             LaunchedEffect(microphoneEnabled) {
@@ -137,7 +137,7 @@ private fun ActiveCallScreen(
                 room.localParticipant.setCameraEnabled(cameraEnabled)
             }
 
-            val trackReferences = rememberTracks(
+            val trackReferences by rememberTracks(
                 sources = listOf(Track.Source.CAMERA, Track.Source.SCREEN_SHARE),
                 usePlaceholders = setOf(Track.Source.CAMERA),
                 onlySubscribed = false,
