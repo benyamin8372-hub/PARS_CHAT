@@ -68,6 +68,32 @@ function parseInstances(value) {
   return safe.slice(0, 6);
 }
 
+function isPublicHttpsUrl(target) {
+  if (target.protocol !== "https:" || !target.hostname || target.username || target.password) return false;
+  const host = target.hostname.toLowerCase().replace(/^\\[|\\]$/g, "");
+  if (
+    host === "localhost" || host.endsWith(".localhost") ||
+    host.endsWith(".local") || host.endsWith(".lan") ||
+    host.endsWith(".home") || host === "metadata.google.internal"
+  ) return false;
+  if (host.includes(":")) {
+    if (host === "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:")) return false;
+  }
+  const octets = host.split(".");
+  if (octets.length === 4 && octets.every((part) => /^\\d+$/.test(part))) {
+    const [a, b, c, d] = octets.map(Number);
+    if ([a, b, c, d].some((part) => part < 0 || part > 255)) return false;
+    if (
+      a === 0 || a === 10 || a === 127 || a >= 224 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) return false;
+  }
+  return true;
+}
+
 function normalizeResults(payload, instance) {
   if (!payload || !Array.isArray(payload.results)) return [];
   const seen = new Set();
@@ -82,7 +108,7 @@ function normalizeResults(payload, instance) {
     } catch {
       continue;
     }
-    if (target.protocol !== "https:" || !target.hostname || target.username || target.password) continue;
+    if (!isPublicHttpsUrl(target)) continue;
     if (title.length === 0 || seen.has(target.href)) continue;
     seen.add(target.href);
 
@@ -98,7 +124,8 @@ function normalizeResults(payload, instance) {
       category: categories || "وب",
       snippet: typeof item.content === "string" ? item.content.slice(0, 700) : "",
       url: target.href,
-      source: engines || new URL(instance).hostname
+      source: engines || new URL(instance).hostname,
+      external: true
     });
     if (normalized.length >= MAX_RESULTS) break;
   }
@@ -213,4 +240,4 @@ export default {
   }
 };
 
-export { fetchInstance, normalizeResults, parseInstances, isRateLimited };
+export { fetchInstance, normalizeResults, parseInstances, isRateLimited, isPublicHttpsUrl };
