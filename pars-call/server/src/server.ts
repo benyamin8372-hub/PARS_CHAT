@@ -76,9 +76,10 @@ async function verifyParsChatSession(req: Request): Promise<VerifiedSession> {
     throw new UnauthorizedError("A valid PARS CHAT session is required.");
   }
 
-  const verificationOptions = sessionIssuer
-    ? { algorithms: ["HS256"] as const, issuer: sessionIssuer }
-    : { algorithms: ["HS256"] as const };
+  const verificationOptions: { algorithms: string[]; issuer?: string } = {
+    algorithms: ["HS256"],
+  };
+  if (sessionIssuer) verificationOptions.issuer = sessionIssuer;
 
   const verified = await jwtVerify(
     match[1],
