@@ -69,7 +69,7 @@ Use **تهیه پشتیبان** to export the complete local archive, including 
 2. **Local network only:** the app queries a reachable PARS Search Node over the private network and displays its results inside the app.
 3. **Internet available:** the local node still works; the separate browser-search action can open a configured web provider.
 
-The local node is read-only and has no web crawler or admin endpoint. It indexes only the knowledge packs and files supplied to it. Its HTTP mode is intended for trusted private networks; do not expose it through public port forwarding. The Android client only permits plain HTTP for private/local hosts and requires HTTPS for public hosts.
+The local node is read-only and has no public crawler control endpoint. The 0.5 preview adds a separate operator-run, allowlist-only crawler; see [server/CRAWLER.md](server/CRAWLER.md). Its HTTP mode is intended for trusted private networks; do not expose it through public port forwarding. The Android client only permits plain HTTP for private/local hosts and requires HTTPS for public hosts.
 
 A full-web search engine requires separate crawling, indexing, ranking, hosting, and ongoing operations. These are future components, not capabilities claimed by this release.
 
@@ -100,7 +100,7 @@ python -m unittest discover -s server/tests -v
 - The app requires no account and no app-specific cloud backend.
 - Manual backups are not encrypted.
 
-## Next engineering milestones
+## Controlled crawler preview (0.5)\n\nThe crawler prototype uses two independent, operator-maintained host lists: `server/seeds/iranian.txt` and `server/seeds/global.txt`. Both are empty templates until their domains are reviewed. It checks `robots.txt`, uses HTTPS only, follows same-host links, disables redirects, and applies request/page/depth/size limits. It does not discover or crawl the whole web. See [server/CRAWLER.md](server/CRAWLER.md) for setup, constraints, and tests.\n\n## Next engineering milestones
 
 - Android instrumentation tests for FTS4 migrations and restore transactions.
 - Signed knowledge packs and encrypted backup export.
