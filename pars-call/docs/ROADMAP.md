@@ -33,10 +33,13 @@ Pars Call is a standalone product. Its account system and API are independent of
 - [x] Accept, decline, cancel, timeout and end-call states
 - [x] Server verifies accepted call membership before minting LiveKit tokens
 - [x] Foreground incoming invitation polling in Android
+- [x] Recent call history UI
+- [x] User block/unblock and abuse-report submission
+- [ ] Moderator dashboard and report-review process
 - [ ] Firebase Cloud Messaging for background/terminated incoming calls
 - [ ] Busy-state and simultaneous-call behavior under load
 - [ ] Call history UI and missed-call status
-- [ ] Privacy controls, user blocking and abuse reporting
+- [x] Basic privacy controls, user blocking and abuse-report submission
 
 ## Milestone 4 — Production deployment and quality
 

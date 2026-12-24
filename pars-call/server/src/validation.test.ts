@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  blockUserSchema,
   emailSchema,
   invitationSchema,
   loginSchema,
   registerSchema,
+  reportUserSchema,
   resetPasswordSchema,
   usernameSchema,
   verifyEmailSchema,
@@ -69,4 +71,24 @@ test("email and reset codes must be bounded and reset passwords must be strong",
 test("call invitation requires a syntactically valid unique username", () => {
   assert.equal(invitationSchema.parse({ recipientUsername: "Benyamin" }).recipientUsername, "benyamin");
   assert.equal(invitationSchema.safeParse({ recipientUsername: "ab" }).success, false);
+});
+
+test("block and abuse-report requests validate their target and reason", () => {
+  assert.equal(blockUserSchema.safeParse({ username: "Benyamin_1" }).success, true);
+  assert.equal(
+    reportUserSchema.safeParse({
+      username: "Benyamin_1",
+      reason: "harassment",
+      details: "Repeated unwanted contact during a call.",
+    }).success,
+    true,
+  );
+  assert.equal(
+    reportUserSchema.safeParse({
+      username: "Benyamin_1",
+      reason: "unknown",
+      details: "This reason is not supported.",
+    }).success,
+    false,
+  );
 });

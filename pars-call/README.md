@@ -16,6 +16,7 @@ Pars Call is a **standalone Android audio/video calling app**. It has its own us
 - Android stores the access token encrypted with an AES-GCM key protected by Android Keystore.
 - Direct call invitations by unique username, with incoming/outgoing invitation polling.
 - Accept, decline, cancel, expiry and end-call API states.
+- Recent call history, user blocking/unblocking, and user-report submission APIs with an Android UI.
 - Server checks that a user is an accepted participant before issuing a short-lived LiveKit room token.
 - WebRTC media transport through a LiveKit SFU.
 - 1080p capture target, H.264 preference, 2.7 Mbps / 30 fps primary video ceiling, H360/H720 simulcast layers, adaptive stream and dynacast.
@@ -38,7 +39,7 @@ Pars Call is a **standalone Android audio/video calling app**. It has its own us
 - The API creates a private call room and a 90-second invitation.
 - The recipient can accept or decline. The caller can cancel a pending invitation.
 - A LiveKit token is issued only after acceptance and only to one of the two invitation participants.
-- The Android app polls for incoming invitations while open. Background incoming-call notifications are not yet enabled; they require Firebase Cloud Messaging configuration and testing.
+- The Android app polls for incoming invitations while open. Background incoming-call notifications are not yet enabled; they require Firebase Cloud Messaging configuration and testing. Blocking a user prevents new invitations and closes pending/active call records; already-issued LiveKit access tokens may remain usable until they expire. Reports are stored for later review, but a moderator dashboard and review process are not yet implemented.
 
 ## Deployment requirements
 
@@ -53,7 +54,7 @@ The API requires PostgreSQL, a publicly reachable LiveKit service with a secure 
 - Deploy LiveKit with public TLS and TURN/TLS.
 - Configure Firebase Cloud Messaging and test incoming calls when the app is backgrounded or terminated.
 - Test registration, duplicate username races, recovery, invitation transitions, authorization and call behavior on at least two physical Android devices.
-- Add call history UI, privacy controls, abuse reporting/blocking and production monitoring.
+- Add a moderator dashboard and an operational review process for submitted reports; add production monitoring.
 - Create a signed release build and complete privacy/security review.
 
 A successful CI debug build is not equivalent to a tested production release. The current WebRTC transport uses DTLS-SRTP; application-level E2EE is not enabled.

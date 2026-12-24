@@ -15,6 +15,12 @@ data class CallInvitation(
     val status: String,
 )
 
+data class CallHistoryItem(
+    val username: String,
+    val status: String,
+    val createdAt: String,
+)
+
 object CallApi {
     suspend fun invite(authToken: String, recipientUsername: String): CallInvitation {
         val json = request(
@@ -39,6 +45,55 @@ object CallApi {
     suspend fun outgoing(authToken: String): List<CallInvitation> {
         val json = request("GET", "/api/calls/invitations/outgoing", authToken)
         return parseInvitations(json.optJSONArray("invitations"), isIncoming = false)
+    }
+
+    suspend fun history(authToken: String): List<CallHistoryItem> {
+        val json = request("GET", "/api/calls/history", authToken)
+        val array = json.optJSONArray("calls") ?: return emptyList()
+        return buildList {
+            for (index in 0 until array.length()) {
+                val item = array.getJSONObject(index)
+                add(
+                    CallHistoryItem(
+                        username = item.optString("username"),
+                        status = item.optString("status"),
+                        createdAt = item.optString("created_at"),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun blockedUsers(authToken: String): List<String> {
+        val json = request("GET", "/api/users/blocks", authToken)
+        val array = json.optJSONArray("blockedUsers") ?: return emptyList()
+        return buildList {
+            for (index in 0 until array.length()) {
+                add(array.getJSONObject(index).optString("username").lowercase())
+            }
+        }
+    }
+
+    suspend fun block(authToken: String, username: String) {
+        request("POST", "/api/users/blocks", authToken, JSONObject().put("username", username))
+    }
+
+    suspend fun unblock(authToken: String, username: String) {
+        request("DELETE", "/api/users/blocks/$username", authToken)
+    }
+
+    suspend fun report(
+        authToken: String,
+        username: String,
+        invitationId: String?,
+        details: String,
+    ) {
+        val payload = JSONObject()
+            .put("username", username)
+            .put("reason", "other")
+            .put("details", details)
+        if (!invitationId.isNullOrBlank()) payload.put("invitationId", invitationId)
+        request("POST", "/api/users/report", authToken, payload)
     }
 
     suspend fun accept(authToken: String, invitationId: String): String {

@@ -15,14 +15,17 @@ import { Pool } from "pg";
 import { AccessToken } from "livekit-server-sdk";
 import { z } from "zod";
 import {
+  blockUserSchema,
   forgotPasswordSchema,
   invitationIdSchema,
   invitationSchema,
   loginSchema,
   registerSchema,
   resendVerificationSchema,
+  reportUserSchema,
   resetPasswordSchema,
   tokenRequestSchema,
+  usernameSchema,
   verifyEmailSchema,
 } from "./validation.js";
 
@@ -111,7 +114,6 @@ app.use(
 const authRateLimit = rateLimit({
   windowMs: 15 * 60_000,
   limit: 8,
-  skipSuccessfulRequests: true,
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: { error: "Too many authentication attempts. Try again later." },
@@ -282,6 +284,12 @@ async function authenticate(req: Request): Promise<AuthenticatedUser> {
   return { userId: verified.payload.sub, username: verified.payload.username };
 }
 
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "23505";
+}
 function sendValidationError(res: Response, message: string, issues: z.ZodIssue[]): void {
   res.status(400).json({
     error: message,
@@ -659,14 +667,48 @@ app.post(
       return;
     }
 
-    const invitationId = randomUUID();
-    const roomName = `call_${randomUUID().replaceAll("-", "")}`;
-    const created = await pool.query<InvitationRow>(
-      `INSERT INTO call_invitations (id, caller_id, callee_id, room_name, status, expires_at)
-       VALUES ($1, $2, $3, $4, 'pending', NOW() + INTERVAL '90 seconds')
-       RETURNING id, room_name, status, expires_at, created_at`,
-      [invitationId, session.userId, recipient.id, roomName],
+    const blockCheck = await pool.query<{ blocked: boolean }>(
+      `SELECT EXISTS(
+        SELECT 1 FROM user_blocks
+        WHERE (blocker_id = $1 AND blocked_id = $2)
+           OR (blocker_id = $2 AND blocked_id = $1)
+      ) AS blocked`,
+      [session.userId, recipient.id],
     );
+    if (blockCheck.rows[0]?.blocked) {
+      res.status(403).json({ error: "This call cannot be started because one of the accounts has blocked the other." });
+      return;
+    }
+
+    const activeCall = await pool.query<{ id: string }>(
+      `SELECT id FROM call_invitations
+       WHERE status = 'accepted'
+         AND (caller_id IN ($1, $2) OR callee_id IN ($1, $2))
+       LIMIT 1`,
+      [session.userId, recipient.id],
+    );
+    if (activeCall.rows[0]) {
+      res.status(409).json({ error: "One of these users is already in a call." });
+      return;
+    }
+
+    const invitationId = randomUUID();
+    const roomName = "call_" + randomUUID().replaceAll("-", "");
+    let created: { rows: InvitationRow[] };
+    try {
+      created = await pool.query<InvitationRow>(
+        `INSERT INTO call_invitations (id, caller_id, callee_id, room_name, status, expires_at)
+         VALUES ($1, $2, $3, $4, 'pending', NOW() + INTERVAL '90 seconds')
+         RETURNING id, room_name, status, expires_at, created_at`,
+        [invitationId, session.userId, recipient.id, roomName],
+      );
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        res.status(409).json({ error: "You already have an outgoing invitation to this user." });
+        return;
+      }
+      throw error;
+    }
 
     const invite = created.rows[0];
     if (!invite) {
@@ -743,6 +785,149 @@ app.get(
   }),
 );
 
+app.get(
+  "/api/users/blocks",
+  callRateLimit,
+  requireAuth(async (_req, res, session) => {
+    const result = await pool.query<{ username: string; created_at: string }>(
+      `SELECT u.username, b.created_at
+       FROM user_blocks b
+       JOIN users u ON u.id = b.blocked_id
+       WHERE b.blocker_id = $1
+       ORDER BY b.created_at DESC`,
+      [session.userId],
+    );
+    res.status(200).json({ blockedUsers: result.rows });
+  }),
+);
+
+app.post(
+  "/api/users/blocks",
+  callRateLimit,
+  requireAuth(async (req, res, session) => {
+    const parsed = blockUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendValidationError(res, "Enter a valid username to block.", parsed.error.issues);
+      return;
+    }
+    if (parsed.data.username === session.username) {
+      res.status(400).json({ error: "You cannot block your own account." });
+      return;
+    }
+    const target = await pool.query<{ id: string; username: string }>(
+      "SELECT id, username FROM users WHERE username = $1 LIMIT 1",
+      [parsed.data.username],
+    );
+    const user = target.rows[0];
+    if (!user) {
+      res.status(404).json({ error: "Pars Call account not found." });
+      return;
+    }
+    await pool.query(
+      "INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+      [session.userId, user.id],
+    );
+    await pool.query(
+      `UPDATE call_invitations
+       SET status = CASE WHEN caller_id = $1 THEN 'cancelled' ELSE 'declined' END,
+           updated_at = NOW()
+       WHERE status = 'pending'
+         AND ((caller_id = $1 AND callee_id = $2) OR (caller_id = $2 AND callee_id = $1))`,
+      [session.userId, user.id],
+    );
+    await pool.query(
+      `UPDATE call_invitations SET status = 'ended', updated_at = NOW()
+       WHERE status = 'accepted'
+         AND ((caller_id = $1 AND callee_id = $2) OR (caller_id = $2 AND callee_id = $1))`,
+      [session.userId, user.id],
+    );
+    res.status(200).json({ blocked: true, username: user.username });
+  }),
+);
+
+app.delete(
+  "/api/users/blocks/:username",
+  callRateLimit,
+  requireAuth(async (req, res, session) => {
+    const parsed = usernameSchema.safeParse(req.params.username);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid username." });
+      return;
+    }
+    const target = await pool.query<{ id: string }>(
+      "SELECT id FROM users WHERE username = $1 LIMIT 1",
+      [parsed.data],
+    );
+    const user = target.rows[0];
+    if (!user) {
+      res.status(404).json({ error: "Pars Call account not found." });
+      return;
+    }
+    await pool.query(
+      "DELETE FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2",
+      [session.userId, user.id],
+    );
+    res.status(200).json({ blocked: false });
+  }),
+);
+
+app.post(
+  "/api/users/report",
+  callRateLimit,
+  requireAuth(async (req, res, session) => {
+    const parsed = reportUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendValidationError(res, "Enter a valid report and a brief explanation.", parsed.error.issues);
+      return;
+    }
+    const targetResult = await pool.query<{ id: string; username: string }>(
+      "SELECT id, username FROM users WHERE username = $1 LIMIT 1",
+      [parsed.data.username],
+    );
+    const target = targetResult.rows[0];
+    if (!target || target.id === session.userId) {
+      res.status(404).json({ error: "The reported account could not be found." });
+      return;
+    }
+    if (parsed.data.invitationId) {
+      const call = await pool.query<{ caller_id: string; callee_id: string }>(
+        "SELECT caller_id, callee_id FROM call_invitations WHERE id = $1 LIMIT 1",
+        [parsed.data.invitationId],
+      );
+      const record = call.rows[0];
+      if (!record || ![record.caller_id, record.callee_id].includes(session.userId) || ![record.caller_id, record.callee_id].includes(target.id)) {
+        res.status(403).json({ error: "The selected call is not associated with these accounts." });
+        return;
+      }
+    }
+    await pool.query(
+      `INSERT INTO call_reports (id, reporter_id, reported_user_id, invitation_id, reason, details)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [randomUUID(), session.userId, target.id, parsed.data.invitationId ?? null, parsed.data.reason, parsed.data.details],
+    );
+    res.status(201).json({ reported: true });
+  }),
+);
+
+app.get(
+  "/api/calls/history",
+  callRateLimit,
+  requireAuth(async (_req, res, session) => {
+    const result = await pool.query<{ id: string; status: string; created_at: string; updated_at: string; username: string }>(
+      `SELECT ci.id, ci.status, ci.created_at, ci.updated_at,
+              CASE WHEN ci.caller_id = $1 THEN callee.username ELSE caller.username END AS username
+       FROM call_invitations ci
+       JOIN users caller ON caller.id = ci.caller_id
+       JOIN users callee ON callee.id = ci.callee_id
+       WHERE (ci.caller_id = $1 OR ci.callee_id = $1)
+         AND ci.created_at > NOW() - INTERVAL '30 days'
+       ORDER BY ci.created_at DESC
+       LIMIT 50`,
+      [session.userId],
+    );
+    res.status(200).json({ calls: result.rows });
+  }),
+);
 app.post(
   "/api/calls/invitations/:id/accept",
   callRateLimit,
@@ -753,10 +938,22 @@ app.post(
       return;
     }
     const result = await pool.query<InvitationRow>(
-      `UPDATE call_invitations
+      `UPDATE call_invitations AS ci
        SET status = 'accepted', accepted_at = NOW(), updated_at = NOW()
-       WHERE id = $1 AND callee_id = $2 AND status = 'pending' AND expires_at > NOW()
-       RETURNING id, room_name, status, expires_at, created_at`,
+       WHERE ci.id = $1 AND ci.callee_id = $2
+         AND ci.status = 'pending' AND ci.expires_at > NOW()
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id = ci.caller_id AND b.blocked_id = ci.callee_id)
+              OR (b.blocker_id = ci.callee_id AND b.blocked_id = ci.caller_id)
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM call_invitations active
+           WHERE active.status = 'accepted'
+             AND (active.caller_id IN (ci.caller_id, ci.callee_id)
+               OR active.callee_id IN (ci.caller_id, ci.callee_id))
+         )
+       RETURNING ci.id, ci.room_name, ci.status, ci.expires_at, ci.created_at`,
       [id.data, session.userId],
     );
     const invite = result.rows[0];
@@ -942,6 +1139,34 @@ async function initializeDatabase(): Promise<void> {
   `);
   await pool.query("CREATE INDEX IF NOT EXISTS call_invitations_callee_status_idx ON call_invitations (callee_id, status, created_at DESC)");
   await pool.query("CREATE INDEX IF NOT EXISTS call_invitations_caller_created_idx ON call_invitations (caller_id, created_at DESC)");
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS call_invitations_pending_pair_uniq
+    ON call_invitations (caller_id, callee_id)
+    WHERE status = 'pending'
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS user_blocks (
+      blocker_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      blocked_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (blocker_id, blocked_id),
+      CHECK (blocker_id <> blocked_id)
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS call_reports (
+      id UUID PRIMARY KEY,
+      reporter_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      reported_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      invitation_id UUID REFERENCES call_invitations(id) ON DELETE SET NULL,
+      reason VARCHAR(32) NOT NULL CHECK (reason IN ('harassment', 'spam', 'inappropriate_content', 'other')),
+      details VARCHAR(500) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CHECK (reporter_id <> reported_user_id)
+    )
+  `);
+  await pool.query("CREATE INDEX IF NOT EXISTS call_reports_created_idx ON call_reports (created_at DESC)");
+
 }
 
 async function start(): Promise<void> {

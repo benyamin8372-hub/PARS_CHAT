@@ -35,6 +35,13 @@ export const resetPasswordSchema = z.object({
 });
 
 export const invitationSchema = z.object({ recipientUsername: usernameSchema });
+export const blockUserSchema = z.object({ username: usernameSchema });
+export const reportUserSchema = z.object({
+  username: usernameSchema,
+  invitationId: z.string().uuid().optional(),
+  reason: z.enum(["harassment", "spam", "inappropriate_content", "other"]),
+  details: z.string().trim().min(5).max(500),
+});
 export const invitationIdSchema = z.string().uuid();
 
 export const tokenRequestSchema = z.object({

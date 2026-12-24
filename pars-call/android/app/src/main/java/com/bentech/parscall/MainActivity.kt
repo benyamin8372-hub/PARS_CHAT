@@ -363,6 +363,9 @@ private fun HomeScreen(
     var displayName by remember { mutableStateOf("کاربر") }
     var incomingInvitations by remember { mutableStateOf<List<CallInvitation>>(emptyList()) }
     var outgoingInvitation by remember { mutableStateOf<CallInvitation?>(null) }
+    var recentCalls by remember { mutableStateOf<List<CallHistoryItem>>(emptyList()) }
+    var blockedUsers by remember { mutableStateOf<List<String>>(emptyList()) }
+    var reportDetails by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -411,6 +414,7 @@ private fun HomeScreen(
         while (true) {
             try {
                 incomingInvitations = CallApi.incoming(authToken)
+                blockedUsers = CallApi.blockedUsers(authToken)
             } catch (_: Exception) {
                 // A transient poll failure should not close the signed-in screen.
             }
@@ -418,6 +422,12 @@ private fun HomeScreen(
         }
     }
 
+    LaunchedEffect(authToken) {
+        while (true) {
+            runCatching { recentCalls = CallApi.history(authToken) }
+            delay(20_000)
+        }
+    }
     LaunchedEffect(authToken, outgoingInvitation?.id) {
         val invitation = outgoingInvitation ?: return@LaunchedEffect
         while (true) {
@@ -524,6 +534,54 @@ private fun HomeScreen(
                 else Text("ارسال درخواست تماس")
             }
 
+            val normalizedRecipient = recipientUsername.trim().lowercase()
+            if (normalizedRecipient.matches(Regex("^[a-z0-9_]{4,20}$"))) {
+                val isBlocked = normalizedRecipient in blockedUsers
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                if (isBlocked) {
+                                    CallApi.unblock(authToken, normalizedRecipient)
+                                    blockedUsers = blockedUsers - normalizedRecipient
+                                    notice = "مسدودی کاربر برداشته شد."
+                                } else {
+                                    CallApi.block(authToken, normalizedRecipient)
+                                    blockedUsers = blockedUsers + normalizedRecipient
+                                    incomingInvitations = incomingInvitations.filterNot { it.username.equals(normalizedRecipient, true) }
+                                    notice = "کاربر مسدود شد و تماس‌های معلق او بسته شدند."
+                                }
+                            } catch (exception: Exception) {
+                                error = exception.message ?: "تغییر وضعیت مسدودی انجام نشد."
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                ) { Text(if (isBlocked) "رفع مسدودی این آیدی" else "مسدود کردن این آیدی") }
+
+                OutlinedTextField(
+                    value = reportDetails,
+                    onValueChange = { reportDetails = it.take(500) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("توضیح گزارش (حداقل ۵ نویسه)") },
+                    singleLine = false,
+                    minLines = 2,
+                )
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                CallApi.report(authToken, normalizedRecipient, null, reportDetails.trim())
+                                reportDetails = ""
+                                notice = "گزارش ثبت شد."
+                            } catch (exception: Exception) {
+                                error = exception.message ?: "گزارش ثبت نشد."
+                            }
+                        }
+                    },
+                    enabled = !busy && reportDetails.trim().length >= 5,
+                ) { Text("گزارش این کاربر") }
+            }
             if (outgoingInvitation != null) {
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -586,6 +644,20 @@ private fun HomeScreen(
                 }
             }
 
+            Spacer(Modifier.height(22.dp))
+            Text("تماس‌های اخیر", color = Color(0xFFEAF1FF), style = MaterialTheme.typography.titleMedium)
+            if (recentCalls.isEmpty()) {
+                Text("هنوز سابقهٔ تماسی ثبت نشده است.", color = Color(0xFF8190AA), style = MaterialTheme.typography.bodySmall)
+            } else {
+                recentCalls.take(8).forEach { call ->
+                    Text(
+                        text = "${call.username}  •  ${call.status.toPersianCallStatus()}",
+                        color = Color(0xFF9BAAC5),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
             Spacer(Modifier.height(18.dp))
             if (error != null) {
                 Text(error.orEmpty(), color = Color(0xFFFF9A9A), style = MaterialTheme.typography.bodyMedium)
@@ -601,4 +673,14 @@ private fun HomeScreen(
             )
         }
     }
+}
+
+private fun String.toPersianCallStatus(): String = when (this) {
+    "accepted" -> "پذیرفته‌شده"
+    "declined" -> "ردشده"
+    "cancelled" -> "لغوشده"
+    "expired" -> "بی‌پاسخ"
+    "ended" -> "پایان‌یافته"
+    "pending" -> "در انتظار"
+    else -> this
 }
