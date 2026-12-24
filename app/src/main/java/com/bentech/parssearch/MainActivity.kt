@@ -399,7 +399,7 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                                     showNodeSettings = true
                                 },
                                 shape = RoundedCornerShape(14.dp)
-                            ) { Text("تنظیم سرور") }
+                            ) { Text("تنظیم جست‌وجوی ابری") }
                         }
                         if (remoteLoading) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
