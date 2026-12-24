@@ -130,11 +130,22 @@ test("registration, verification, password recovery, call permissions and safety
   assert.equal(incoming.body.invitations.length, 1);
   assert.equal(incoming.body.invitations[0].callerUsername, "alice_2026");
 
-  const accept = await api
-    .post(`/api/calls/invitations/${invitationId}/accept`)
-    .set("Authorization", `Bearer ${bobToken}`)
-    .send({});
-  assert.equal(accept.status, 200, accept.text);
+  const acceptResults = await Promise.all([
+    api
+      .post(`/api/calls/invitations/${invitationId}/accept`)
+      .set("Authorization", `Bearer ${bobToken}`)
+      .send({}),
+    api
+      .post(`/api/calls/invitations/${invitationId}/accept`)
+      .set("Authorization", `Bearer ${bobToken}`)
+      .send({}),
+  ]);
+  assert.deepEqual(
+    acceptResults.map((result) => result.status).sort((a, b) => a - b),
+    [200, 404],
+  );
+  const accept = acceptResults.find((result) => result.status === 200);
+  assert.ok(accept);
   assert.equal(accept.body.roomName, roomName);
 
   const aliceRoomToken = await api
@@ -196,6 +207,28 @@ test("registration, verification, password recovery, call permissions and safety
     .delete("/api/users/blocks/bob_2026")
     .set("Authorization", `Bearer ${aliceToken}`);
   assert.equal(unblock.status, 200, unblock.text);
+
+  const [aliceOutgoing, bobOutgoing] = await Promise.all([
+    api
+      .post("/api/calls/invitations")
+      .set("Authorization", `Bearer ${aliceToken}`)
+      .send({ recipientUsername: "bob_2026" }),
+    api
+      .post("/api/calls/invitations")
+      .set("Authorization", `Bearer ${bobToken}`)
+      .send({ recipientUsername: "alice_2026" }),
+  ]);
+  assert.deepEqual(
+    [aliceOutgoing.status, bobOutgoing.status].sort((a, b) => a - b),
+    [201, 409],
+  );
+  const winningInvite = aliceOutgoing.status === 201 ? aliceOutgoing : bobOutgoing;
+  const winningToken = aliceOutgoing.status === 201 ? aliceToken : bobToken;
+  const cancel = await api
+    .post(`/api/calls/invitations/${winningInvite.body.id}/cancel`)
+    .set("Authorization", `Bearer ${winningToken}`)
+    .send({});
+  assert.equal(cancel.status, 200, cancel.text);
 
   const forgot = await api
     .post("/api/auth/password/forgot")

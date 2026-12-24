@@ -63,7 +63,8 @@ export const pool = new Pool({
   max: 10,
   ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: true } : undefined,
 });
-const roomService = new RoomServiceClient(livekitUrl, livekitApiKey, livekitApiSecret);
+const livekitApiUrl = livekitUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:");
+const roomService = new RoomServiceClient(livekitApiUrl, livekitApiKey, livekitApiSecret);
 
 class UnauthorizedError extends Error {}
 class EmailServiceUnavailable extends Error {}
