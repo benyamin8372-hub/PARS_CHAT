@@ -595,7 +595,7 @@ app.post(
 
       const { username, password } = parsed.data;
       const result = await pool.query<UserRow>(
-        "SELECT id, username, email, password_hash, email_verified_at FROM users WHERE username = $1 LIMIT 1",
+        "SELECT id, username, email, password_hash, email_verified_at, auth_version FROM users WHERE username = $1 LIMIT 1",
         [username],
       );
       const user = result.rows[0];
