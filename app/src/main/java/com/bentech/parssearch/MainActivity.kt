@@ -570,12 +570,11 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                         onValueChange = { nodeTemplateDraft = it },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 2,
-                        label = { Text("نشانی جست‌وجوی شبکه") },
+                        label = { Text("نشانی درگاه ابری") },
                         placeholder = { Text("https://YOUR-WORKER.workers.dev/search?q={query}") }
                     )
                     Text(
-                        "HTTP فقط برای میزبان‌های شبکه خصوصی یا نام‌های محلی پذیرفته می‌شود. " +
-                            "از این حالت فقط روی Wi-Fi مورداعتماد استفاده کن.",
+                        "از نشانی HTTPS مربوط به Cloudflare Worker استفاده کن. عبارت جست‌وجو برای ارائه‌دهنده عمومی SearXNG ارسال می‌شود.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary
                     )
