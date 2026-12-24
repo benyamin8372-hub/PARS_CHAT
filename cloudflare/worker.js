@@ -70,7 +70,7 @@ function parseInstances(value) {
 
 function isPublicHttpsUrl(target) {
   if (target.protocol !== "https:" || !target.hostname || target.username || target.password) return false;
-  const host = target.hostname.toLowerCase().replace(/^\\[|\\]$/g, "");
+  const host = target.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (
     host === "localhost" || host.endsWith(".localhost") ||
     host.endsWith(".local") || host.endsWith(".lan") ||
@@ -80,7 +80,7 @@ function isPublicHttpsUrl(target) {
     if (host === "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:")) return false;
   }
   const octets = host.split(".");
-  if (octets.length === 4 && octets.every((part) => /^\\d+$/.test(part))) {
+  if (octets.length === 4 && octets.every((part) => /^\d+$/.test(part))) {
     const [a, b, c, d] = octets.map(Number);
     if ([a, b, c, d].some((part) => part < 0 || part > 255)) return false;
     if (
