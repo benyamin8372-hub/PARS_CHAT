@@ -196,6 +196,12 @@ function hashOpaqueToken(token: string): string {
 
 const emailProvider = process.env.EMAIL_PROVIDER?.trim().toLowerCase() || "cloudflare";
 async function sendTransactionalEmail(to: string, subject: string, textBody: string, htmlBody: string): Promise<void> {
+  if (emailProvider === "console_test") {
+    const code = textBody.match(/(?:code in your (?:Pars Call app|account):?\\s*)([A-Za-z0-9_-]{20,})/i)?.[1];
+    if (!code) throw new EmailServiceUnavailable("Test email code could not be extracted.");
+    console.info("[PARS_CALL_TEST_EMAIL]", JSON.stringify({ to, subject, code }));
+    return;
+  }
   if (emailProvider === "ethereal") {
     const testAccount = await nodemailer.createTestAccount();
     const transporter = nodemailer.createTransport({
