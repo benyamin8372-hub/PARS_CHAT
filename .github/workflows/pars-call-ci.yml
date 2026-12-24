@@ -51,3 +51,10 @@ jobs:
           gradle-version: "8.13"
       - name: Build debug APK
         run: gradle -p pars-call/android assembleDebug
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pars-call-debug-apk
+          path: pars-call/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
