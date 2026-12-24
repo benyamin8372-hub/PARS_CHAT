@@ -400,8 +400,15 @@ private fun HomeScreen(
         val granted = result.values.all { it }
         if (!granted) {
             error = "برای تماس، دسترسی میکروفون و دوربین لازم است."
+            val rejectedOutgoing = outgoingInvitation.takeIf { pendingAction == "outgoingAccepted" }
             pendingAction = "none"
             selectedIncoming = null
+            outgoingInvitation = null
+            if (rejectedOutgoing != null) {
+                scope.launch {
+                    runCatching { CallApi.end(authToken, rejectedOutgoing.id) }
+                }
+            }
             return@rememberLauncherForActivityResult
         }
 
@@ -409,18 +416,28 @@ private fun HomeScreen(
             busy = true
             error = null
             try {
-                if (pendingAction == "outgoing") {
-                    outgoingInvitation = CallApi.invite(authToken, recipientUsername.trim())
-                    notice = "درخواست تماس ارسال شد. منتظر پاسخ کاربر هستیم."
-                } else if (pendingAction == "incoming") {
-                    val invite = selectedIncoming ?: return@launch
-                    val roomName = CallApi.accept(authToken, invite.id)
-                    val tokenResponse = TokenApi.requestToken(
-                        roomName = roomName,
-                        displayName = displayName.trim().ifBlank { "کاربر" },
-                        authToken = authToken,
-                    )
-                    onCallReady(tokenResponse, roomName, invite.id)
+                when (pendingAction) {
+                    "incoming" -> {
+                        val invite = selectedIncoming ?: return@launch
+                        val roomName = CallApi.accept(authToken, invite.id)
+                        val tokenResponse = TokenApi.requestToken(
+                            roomName = roomName,
+                            displayName = displayName.trim().ifBlank { "کاربر" },
+                            authToken = authToken,
+                        )
+                        onCallReady(tokenResponse, roomName, invite.id)
+                    }
+                    "outgoingAccepted" -> {
+                        val invite = outgoingInvitation ?: return@launch
+                        val tokenResponse = TokenApi.requestToken(
+                            roomName = invite.roomName,
+                            displayName = displayName.trim().ifBlank { "کاربر" },
+                            authToken = authToken,
+                        )
+                        onCallReady(tokenResponse, invite.roomName, invite.id)
+                        outgoingInvitation = null
+                        notice = null
+                    }
                 }
             } catch (exception: Exception) {
                 error = exception.message ?: "عملیات تماس انجام نشد."
@@ -458,19 +475,19 @@ private fun HomeScreen(
     }
     LaunchedEffect(authToken, outgoingInvitation?.id) {
         val invitation = outgoingInvitation ?: return@LaunchedEffect
+        var permissionRequested = false
         while (true) {
             try {
                 val latest = CallApi.outgoing(authToken).firstOrNull { it.id == invitation.id }
                 when (latest?.status) {
                     "accepted" -> {
-                        val response = TokenApi.requestToken(
-                            roomName = invitation.roomName,
-                            displayName = displayName.trim().ifBlank { "کاربر" },
-                            authToken = authToken,
-                        )
-                        onCallReady(response, invitation.roomName, invitation.id)
-                        outgoingInvitation = null
-                        notice = null
+                        if (!permissionRequested) {
+                            permissionRequested = true
+                            pendingAction = "outgoingAccepted"
+                            permissionLauncher.launch(
+                                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA),
+                            )
+                        }
                         return@LaunchedEffect
                     }
                     "declined" -> {
@@ -548,10 +565,17 @@ private fun HomeScreen(
                     if (!recipientUsername.trim().matches(Regex("^[A-Za-z0-9_]{4,20}$"))) {
                         error = "آیدی مخاطب باید ۴ تا ۲۰ نویسه و شامل حروف انگلیسی، عدد یا زیرخط باشد."
                     } else {
-                        pendingAction = "outgoing"
-                        permissionLauncher.launch(
-                            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA),
-                        )
+                        scope.launch {
+                            busy = true
+                            try {
+                                outgoingInvitation = CallApi.invite(authToken, recipientUsername.trim())
+                                notice = "درخواست تماس ارسال شد. منتظر پاسخ کاربر هستیم."
+                            } catch (exception: Exception) {
+                                error = exception.message ?: "ارسال درخواست تماس انجام نشد."
+                            } finally {
+                                busy = false
+                            }
+                        }
                     }
                 },
                 enabled = !busy && outgoingInvitation == null,
