@@ -19,10 +19,10 @@
 
 The Cloudflare Worker in [cloudflare/](cloudflare/) provides a stable HTTPS endpoint without requiring a personal computer or VPS to stay online. It queries public SearXNG community instances, normalizes results, and falls back to another configured instance when one fails.
 
-The Worker is not deployed automatically by GitHub Actions. To deploy it, follow [cloudflare/README.md](cloudflare/README.md). After deployment, set **تنظیم موتور جست‌وجوی PARS** in the app to:
+The Worker is deployed to the connected Cloudflare account at `https://pars-search-gateway.benyamin8372.workers.dev`. The Android app defaults to this endpoint. To redeploy or change settings, follow [cloudflare/README.md](cloudflare/README.md). To set a different endpoint manually, use **تنظیم جست‌وجوی آنلاین PARS** in the app:
 
 ```
-https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/search?q={query}
+https://pars-search-gateway.benyamin8372.workers.dev/search?q={query}
 ```
 
 The free Cloudflare Workers plan has daily request and CPU limits. Public SearXNG instances are independently operated and can disable JSON, block automated traffic, or become unavailable. Therefore the gateway can remain hosted independently of your computer, but online search results are not guaranteed to be available 24/7. The offline archive remains available when the upstream services fail.
