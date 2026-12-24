@@ -1,0 +1,257 @@
+package com.bentech.parscall
+
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import io.livekit.android.RoomOptions
+import io.livekit.android.compose.local.RoomScope
+import io.livekit.android.compose.state.rememberTracks
+import io.livekit.android.compose.types.TrackReference
+import io.livekit.android.compose.ui.VideoTrackView
+import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.LocalVideoTrackOptions
+import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoPreset169
+import io.livekit.android.room.participant.VideoTrackPublishDefaults
+
+class CallActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val serverUrl = intent.getStringExtra(EXTRA_SERVER_URL)
+        val token = intent.getStringExtra(EXTRA_TOKEN)
+        val roomName = intent.getStringExtra(EXTRA_ROOM_NAME)
+        if (serverUrl.isNullOrBlank() || token.isNullOrBlank() || roomName.isNullOrBlank()) {
+            finish()
+            return
+        }
+
+        setContent {
+            MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) {
+                ActiveCallScreen(
+                    serverUrl = serverUrl,
+                    token = token,
+                    roomName = roomName,
+                    onLeave = { finish() },
+                    onError = { message ->
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    },
+                )
+            }
+        }
+    }
+
+    companion object {
+        const val EXTRA_SERVER_URL = "pars_call.server_url"
+        const val EXTRA_TOKEN = "pars_call.token"
+        const val EXTRA_ROOM_NAME = "pars_call.room_name"
+    }
+}
+
+@Composable
+private fun ActiveCallScreen(
+    serverUrl: String,
+    token: String,
+    roomName: String,
+    onLeave: () -> Unit,
+    onError: (String) -> Unit,
+) {
+    var microphoneEnabled by rememberSaveable { mutableStateOf(true) }
+    var cameraEnabled by rememberSaveable { mutableStateOf(true) }
+    var cameraPosition by remember { mutableStateOf(io.livekit.android.room.track.CameraPosition.FRONT) }
+
+    val roomOptions = remember {
+        RoomOptions(
+            adaptiveStream = true,
+            dynacast = true,
+            videoTrackCaptureDefaults = LocalVideoTrackOptions(
+                captureParams = VideoPreset169.H1080.capture,
+            ),
+            videoTrackPublishDefaults = VideoTrackPublishDefaults(
+                videoEncoding = VideoPreset169.H1080.encoding.copy(maxBitrate = 5_000_000),
+                simulcast = true,
+            ),
+        )
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = Color(0xFF080D18),
+    ) {
+        RoomScope(
+            url = serverUrl,
+            token = token,
+            audio = true,
+            video = true,
+            connect = true,
+            roomOptions = roomOptions,
+            onError = { _, exception ->
+                onError(exception.message ?: "خطا در اتصال به اتاق تماس")
+            },
+        ) { room ->
+            LaunchedEffect(microphoneEnabled) {
+                room.localParticipant.setMicrophoneEnabled(microphoneEnabled)
+            }
+            LaunchedEffect(cameraEnabled) {
+                room.localParticipant.setCameraEnabled(cameraEnabled)
+            }
+
+            val trackReferences = rememberTracks(
+                sources = listOf(Track.Source.CAMERA, Track.Source.SCREEN_SHARE),
+                usePlaceholders = setOf(Track.Source.CAMERA),
+                onlySubscribed = false,
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF080D18))
+                    .padding(14.dp),
+            ) {
+                Text(
+                    text = "PARS CALL  •  $roomName",
+                    color = Color(0xFFEAF1FF),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = "تماس زنده",
+                    color = Color(0xFF72D7CF),
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
+                )
+
+                if (trackReferences.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("در انتظار تصویر شرکت‌کنندگان…", color = Color(0xFF9BAAC5))
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 160.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(trackReferences) { reference ->
+                            ParticipantVideoTile(reference)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ControlButton(
+                        label = if (microphoneEnabled) "میکروفون روشن" else "میکروفون خاموش",
+                        modifier = Modifier.weight(1f),
+                        onClick = { microphoneEnabled = !microphoneEnabled },
+                    )
+                    ControlButton(
+                        label = if (cameraEnabled) "دوربین روشن" else "دوربین خاموش",
+                        modifier = Modifier.weight(1f),
+                        onClick = { cameraEnabled = !cameraEnabled },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ControlButton(
+                        label = "تعویض دوربین",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val cameraTrack = room.localParticipant
+                                .getTrackPublication(Track.Source.CAMERA)
+                                ?.track as? LocalVideoTrack
+                            if (cameraTrack != null) {
+                                cameraPosition = cameraPosition.flippedForParsCall()
+                                cameraTrack.switchCamera(position = cameraPosition)
+                            }
+                        },
+                    )
+                    Button(
+                        onClick = onLeave,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp),
+                        shape = CircleShape,
+                    ) {
+                        Text("پایان تماس")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParticipantVideoTile(reference: TrackReference) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(210.dp),
+        shape = MaterialTheme.shapes.large,
+        color = Color(0xFF17243A),
+    ) {
+        VideoTrackView(
+            trackReference = reference,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun ControlButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.height(50.dp),
+        shape = CircleShape,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+private fun io.livekit.android.room.track.CameraPosition.flippedForParsCall() =
+    if (this == io.livekit.android.room.track.CameraPosition.FRONT) {
+        io.livekit.android.room.track.CameraPosition.BACK
+    } else {
+        io.livekit.android.room.track.CameraPosition.FRONT
+    }
