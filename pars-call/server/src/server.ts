@@ -669,6 +669,10 @@ app.post(
     );
 
     const invite = created.rows[0];
+    if (!invite) {
+      res.status(500).json({ error: "The call invitation could not be created." });
+      return;
+    }
     res.status(201).json({
       id: invite.id,
       roomName: invite.room_name,
