@@ -14,6 +14,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -143,6 +152,38 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
         remoteQuery = ""
     }
 
+    val performCloudSearch: () -> Unit = {
+        val requestedQuery = query.trim()
+        if (requestedQuery.isBlank()) {
+            scope.launch { snackbar.showSnackbar("اول عبارت جست‌وجو را بنویس.") }
+        } else if (nodeTemplate.isBlank()) {
+            nodeTemplateDraft = nodeTemplate
+            showNodeSettings = true
+        } else {
+            scope.launch {
+                remoteLoading = true
+                val outcome = runCatching {
+                    withContext(Dispatchers.IO) {
+                        RemoteSearchClient.search(nodeTemplate, requestedQuery)
+                    }
+                }
+                remoteLoading = false
+                if (query.trim() == requestedQuery) {
+                    outcome.onSuccess { found ->
+                        remoteResults = found
+                        remoteQuery = requestedQuery
+                        if (found.isEmpty()) {
+                            snackbar.showSnackbar("برای این عبارت نتیجه‌ای از وب دریافت نشد.")
+                        }
+                    }.onFailure {
+                        remoteResults = emptyList()
+                        snackbar.showSnackbar(it.message ?: "ارتباط با موتور جست‌وجوی آنلاین ناموفق بود.")
+                    }
+                }
+            }
+        }
+    }
+
     var pendingRestore by remember { mutableStateOf<List<ArchiveEntry>?>(null) }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -221,12 +262,16 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
 
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = androidx.compose.ui.graphics.Color(0xFFE2B95F),
-            onPrimary = androidx.compose.ui.graphics.Color(0xFF211A0B),
-            background = androidx.compose.ui.graphics.Color(0xFF0D1320),
-            surface = androidx.compose.ui.graphics.Color(0xFF172235),
-            surfaceVariant = androidx.compose.ui.graphics.Color(0xFF243148),
-            secondary = androidx.compose.ui.graphics.Color(0xFF9FB5D5)
+            primary = Color(0xFF78DCCB),
+            onPrimary = Color(0xFF062B2A),
+            primaryContainer = Color(0xFF173E46),
+            onPrimaryContainer = Color(0xFFBDF7EA),
+            secondary = Color(0xFFB4C7DC),
+            tertiary = Color(0xFFEAC477),
+            background = Color(0xFF08111F),
+            surface = Color(0xFF111E30),
+            surfaceVariant = Color(0xFF1A2B41),
+            outline = Color(0xFF40556C)
         )
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -530,6 +575,327 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
+                    }                } else {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(padding)
+                            .background(MaterialTheme.colorScheme.background)
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(13.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF173E46),
+                                border = BorderStroke(1.dp, Color(0xFF32636B))
+                            ) {
+                                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                    Text("پ", color = Color(0xFFBDF7EA),
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.Black)
+                                }
+                            }
+                            Spacer(Modifier.width(11.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("PARS", style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp)
+                                Text("موتور جست‌وجوی هوشمند",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.secondary)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (connected) Color(0xFF153B38) else Color(0xFF352C20),
+                                border = BorderStroke(1.dp,
+                                    if (connected) Color(0xFF28675E) else Color(0xFF6A5532))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(Modifier.size(7.dp).background(
+                                        if (connected) Color(0xFF78DCCB) else Color(0xFFEAC477),
+                                        CircleShape
+                                    ))
+                                    Text(
+                                        if (connected) "اتصال موجود" else "آفلاین",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (connected) Color(0xFFBDF7EA) else Color(0xFFF2D49D)
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF153B47), Color(0xFF1B3150), Color(0xFF302B50))
+                                    )
+                                )
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("دنبال چه چیزی می‌گردی؟",
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White)
+                                    Text("وب را جست‌وجو کن؛ آرشیوت همیشه همراهت است.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFC3D5E8))
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0x22FFFFFF),
+                                    border = BorderStroke(1.dp, Color(0x3378DCCB))
+                                ) {
+                                    Text("۰٫۶", modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        color = Color(0xFFBDF7EA),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = { Text("جست‌وجوی هر موضوعی…") },
+                                leadingIcon = {
+                                    Text("⌕", color = Color(0xFFBDF7EA),
+                                        style = MaterialTheme.typography.headlineMedium)
+                                },
+                                trailingIcon = {
+                                    if (query.isNotEmpty()) {
+                                        TextButton(onClick = { query = "" }) {
+                                            Text("پاک", color = Color(0xFFBDF7EA))
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(17.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = {
+                                    keyboard?.hide()
+                                    performCloudSearch()
+                                }),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedContainerColor = Color(0xFF10283A),
+                                    unfocusedContainerColor = Color(0xFF10283A),
+                                    focusedBorderColor = Color(0xFF78DCCB),
+                                    unfocusedBorderColor = Color(0x665E93A0),
+                                    focusedPlaceholderColor = Color(0xFF9BB6C8),
+                                    unfocusedPlaceholderColor = Color(0xFF9BB6C8),
+                                    cursorColor = Color(0xFF78DCCB)
+                                )
+                            )
+                            Button(
+                                onClick = {
+                                    keyboard?.hide()
+                                    performCloudSearch()
+                                },
+                                enabled = !remoteLoading,
+                                modifier = Modifier.fillMaxWidth().height(52.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF78DCCB),
+                                    contentColor = Color(0xFF062B2A)
+                                )
+                            ) {
+                                if (remoteLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(19.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color(0xFF062B2A)
+                                    )
+                                    Spacer(Modifier.width(9.dp))
+                                    Text("در حال جست‌وجو…", fontWeight = FontWeight.Bold)
+                                } else {
+                                    Text("جست‌وجو با PARS  ↗", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Text(
+                                "جست‌وجوی آنلاین از طریق درگاه ابری • آرشیو محلی بدون اینترنت",
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFB7CBDC)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = !savedOnly,
+                                onClick = { savedOnly = false },
+                                label = { Text("همه مطالب") },
+                                shape = RoundedCornerShape(13.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            FilterChip(
+                                selected = savedOnly,
+                                onClick = { savedOnly = true },
+                                label = { Text("نشان‌شده‌ها") },
+                                shape = RoundedCornerShape(13.dp)
+                            )
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { importLauncher.launch(arrayOf("text/*")) }) {
+                                Text("＋ فایل جدید", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { backupExportLauncher.launch("PARS-Search-backup.json") },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(13.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp)
+                            ) { Text("پشتیبان‌گیری", style = MaterialTheme.typography.labelMedium) }
+                            OutlinedButton(
+                                onClick = { transferImportLauncher.launch(arrayOf("application/json", "*/*")) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(13.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp)
+                            ) { Text("بازیابی / بسته دانش", style = MaterialTheme.typography.labelMedium) }
+                            OutlinedButton(
+                                onClick = {
+                                    nodeTemplateDraft = nodeTemplate
+                                    showNodeSettings = true
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(13.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp)
+                            ) { Text("تنظیمات", style = MaterialTheme.typography.labelMedium) }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    if (query.isBlank()) "آرشیو و مطالب تو" else "نتایج آرشیو آفلاین",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text("جست‌وجوی سریع در محتوای ذخیره‌شده روی دستگاه",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary)
+                            }
+                            Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF1A2B41)) {
+                                Text("${results.size} مطلب",
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            if (results.isEmpty() && remoteResults.isEmpty()) {
+                                EmptyState(
+                                    savedOnly = savedOnly,
+                                    query = query,
+                                    onShowAll = { savedOnly = false; query = "" }
+                                )
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    contentPadding = PaddingValues(bottom = 12.dp)
+                                ) {
+                                    if (results.isNotEmpty()) {
+                                        item {
+                                            Text("داخل آرشیو آفلاین",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(top = 4.dp))
+                                        }
+                                    }
+                                    items(results, key = { it.id }) { doc ->
+                                        DocumentCard(
+                                            document = doc,
+                                            onOpen = { selected = doc },
+                                            onBookmark = {
+                                                scope.launch(Dispatchers.IO) {
+                                                    repository.toggleBookmark(doc.id)
+                                                }
+                                                refreshKey++
+                                            }
+                                        )
+                                    }
+                                    if (remoteResults.isNotEmpty()) {
+                                        item {
+                                            Text(
+                                                "نتایج وب برای «$remoteQuery»",
+                                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        items(remoteResults, key = { "web-${it.url}" }) { remote ->
+                                            RemoteResultCard(
+                                                result = remote,
+                                                onOpen = {
+                                                    if (remote.external) {
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                Intent(Intent.ACTION_VIEW, Uri.parse(remote.url))
+                                                            )
+                                                        }.onFailure {
+                                                            scope.launch {
+                                                                snackbar.showSnackbar("بازکردن پیوند ناموفق بود.")
+                                                            }
+                                                        }
+                                                    } else {
+                                                        scope.launch {
+                                                            remoteLoading = true
+                                                            val outcome = runCatching {
+                                                                withContext(Dispatchers.IO) {
+                                                                    RemoteSearchClient.fetchDocument(remote.url)
+                                                                }
+                                                            }
+                                                            remoteLoading = false
+                                                            outcome.onSuccess { selectedRemote = it }
+                                                                .onFailure {
+                                                                    snackbar.showSnackbar(
+                                                                        it.message ?: "بازکردن مطلب شبکه ناموفق بود."
+                                                                    )
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            "PARS SEARCH  •  نسخه ۰٫۶",
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
                     }
                 }
             }
@@ -665,41 +1031,47 @@ private fun DocumentCard(
     onOpen: () -> Unit,
     onBookmark: () -> Unit
 ) {
+    val cardShape = RoundedCornerShape(19.dp)
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF273B53), cardShape)
+            .clickable(onClick = onOpen),
+        shape = cardShape,
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF111E30))
     ) {
-        Column(Modifier.padding(15.dp)) {
+        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(document.title, fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium)
-                    Text(document.category, color = MaterialTheme.colorScheme.primary,
+                Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFF173E46)) {
+                    Text(document.category,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        color = Color(0xFFBDF7EA),
                         style = MaterialTheme.typography.labelSmall)
                 }
-                TextButton(onClick = onBookmark) {
-                    Text(if (document.bookmarked) "★ ذخیره‌شده" else "☆ ذخیره")
+                TextButton(onClick = onBookmark,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                    Text(if (document.bookmarked) "★ ذخیره‌شده" else "☆ ذخیره",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (document.bookmarked) Color(0xFFEAC477)
+                        else MaterialTheme.colorScheme.secondary)
                 }
             }
-            Spacer(Modifier.height(5.dp))
+            Text(document.title, fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium, color = Color(0xFFF1F5FA))
             Text(
                 document.body.replace('\n', ' ').take(180) +
                     if (document.body.length > 180) "…" else "",
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.secondary
+                color = Color(0xFFA8B9CC)
             )
             Text(
-                if (document.origin == "builtin") "دانشنامه داخلی" else "فایل واردشده",
-                modifier = Modifier.padding(top = 8.dp),
+                if (document.origin == "builtin") "● دانشنامه داخلی" else "● فایل واردشده",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.secondary
+                color = Color(0xFF7890A8)
             )
         }
     }
@@ -707,27 +1079,39 @@ private fun DocumentCard(
 
 @Composable
 private fun RemoteResultCard(result: RemoteSearchResult, onOpen: () -> Unit) {
+    val cardShape = RoundedCornerShape(19.dp)
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF2B4560), cardShape)
+            .clickable(onClick = onOpen),
+        shape = cardShape,
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF14243A))
     ) {
-        Column(Modifier.padding(15.dp)) {
-            Text(result.title, fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleMedium)
-            if (result.category.isNotBlank()) {
-                Text(result.category, color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelSmall)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(15.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (result.category.isNotBlank()) {
+                    Text(result.category.uppercase(), style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF78DCCB))
+                }
+                Text(result.title, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium, color = Color(0xFFF1F5FA))
+                if (result.snippet.isNotBlank()) {
+                    Text(result.snippet, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, color = Color(0xFFB1C1D2))
+                }
+                if (result.source.isNotBlank()) {
+                    Text(result.source, style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF7890A8))
+                }
             }
-            if (result.snippet.isNotBlank()) {
-                Spacer(Modifier.height(5.dp))
-                Text(result.snippet, style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.secondary)
-            }
-            if (result.source.isNotBlank()) {
-                Text(result.source, modifier = Modifier.padding(top = 7.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary)
+            Surface(shape = CircleShape, color = Color(0xFF1B4147)) {
+                Box(Modifier.size(35.dp), contentAlignment = Alignment.Center) {
+                    Text("↗", color = Color(0xFFBDF7EA),
+                        style = MaterialTheme.typography.titleMedium)
+                }
             }
         }
     }
@@ -805,18 +1189,40 @@ private fun DocumentDetail(
 @Composable
 private fun EmptyState(savedOnly: Boolean, query: String, onShowAll: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 34.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 26.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        Text(if (savedOnly) "هنوز مطلبی نشان نشده است" else "نتیجه‌ای پیدا نشد",
-            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(6.dp))
+        Surface(shape = CircleShape, color = Color(0xFF172E42),
+            border = BorderStroke(1.dp, Color(0xFF2B5362))) {
+            Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
+                Text(if (savedOnly) "☆" else "⌕", color = Color(0xFF78DCCB),
+                    style = MaterialTheme.typography.displaySmall)
+            }
+        }
         Text(
-            if (query.isBlank()) "با افزودن فایل‌های متنی، آرشیو آفلاین خودت را بساز."
-            else "املای عبارت را بررسی کن یا مطلب موردنظر را به آرشیو اضافه کن.",
-            color = MaterialTheme.colorScheme.secondary
+            when {
+                savedOnly -> "هنوز مطلبی نشان نشده"
+                query.isBlank() -> "جست‌وجو را از اینجا شروع کن"
+                else -> "نتیجه‌ای در آرشیو پیدا نشد"
+            },
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFFEAF1F8)
         )
-        TextButton(onClick = onShowAll) { Text("نمایش همه مطالب") }
+        Text(
+            when {
+                savedOnly -> "با علامت ستاره مطالب دلخواهت را اینجا نگه دار."
+                query.isBlank() -> "عبارتت را بنویس تا هم وب و هم آرشیو آفلاین بررسی شوند."
+                else -> "می‌توانی جست‌وجوی آنلاین را انجام بدهی یا فایل تازه‌ای به آرشیو اضافه کنی."
+            },
+            color = MaterialTheme.colorScheme.secondary,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        if (savedOnly || query.isNotBlank()) {
+            TextButton(onClick = onShowAll) { Text("نمایش همه مطالب") }
+        }
     }
 }
 
