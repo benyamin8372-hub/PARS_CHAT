@@ -1,8 +1,0 @@
-name = "pars-search-gateway"
-main = "worker.js"
-compatibility_date = "2026-12-24"
-
-[vars]
-# These are public community instances, not operated or guaranteed by PARS.
-# Replace or extend them with currently healthy HTTPS instances from https://searx.space/
-SEARXNG_INSTANCES = "https://baresearch.org/,https://search.chocolatemoo53.com/"
