@@ -129,7 +129,7 @@ const tokenRateLimit = rateLimit({
 
 const callRateLimit = rateLimit({
   windowMs: 60_000,
-  limit: 12,
+  limit: 60,
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: { error: "Too many call requests. Try again shortly." },

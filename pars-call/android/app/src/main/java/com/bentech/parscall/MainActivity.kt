@@ -215,9 +215,23 @@ private fun AuthScreen(onAuthenticated: (String) -> Unit) {
                         try {
                             when (mode) {
                                 "register" -> {
-                                    AuthApi.register(username.trim(), email.trim(), password)
+                                    try {
+                                        AuthApi.register(username.trim(), email.trim(), password)
+                                        notice = "حساب ساخته شد. کد تأیید را از ایمیل بردار و وارد کن."
+                                    } catch (exception: Exception) {
+                                        val message = exception.message.orEmpty()
+                                        if (message.contains("verification email", ignoreCase = true) ||
+                                            message.contains("email service", ignoreCase = true) ||
+                                            message.contains("email delivery", ignoreCase = true)
+                                        ) {
+                                            mode = "verify"
+                                            notice = "حساب احتمالاً ساخته شده، اما ارسال ایمیل مشکل دارد. پس از تنظیم سرویس ایمیل، کد را دوباره درخواست کن."
+                                            error = null
+                                        } else {
+                                            throw exception
+                                        }
+                                    }
                                     mode = "verify"
-                                    notice = "حساب ساخته شد. کد تأیید را از ایمیل بردار و وارد کن."
                                 }
                                 "verify" -> {
                                     if (code.isNotBlank()) {
@@ -250,7 +264,15 @@ private fun AuthScreen(onAuthenticated: (String) -> Unit) {
                                 }
                             }
                         } catch (exception: Exception) {
-                            error = exception.message ?: "ارتباط با سرور برقرار نشد."
+                            val message = exception.message ?: "ارتباط با سرور برقرار نشد."
+                            if (mode == "login" && message.contains("Verify your email", ignoreCase = true)) {
+                                mode = "verify"
+                                code = ""
+                                notice = "ایمیل این حساب هنوز تأیید نشده است. برای دریافت کد تازه، دکمهٔ ارسال دوبارهٔ کد را بزن."
+                                error = null
+                            } else {
+                                error = message
+                            }
                         } finally {
                             busy = false
                         }
