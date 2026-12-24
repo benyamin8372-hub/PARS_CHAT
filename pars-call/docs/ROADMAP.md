@@ -37,7 +37,8 @@ Pars Call is a standalone product. Its account system and API are independent of
 - [x] User block/unblock and abuse-report submission
 - [ ] Moderator dashboard and report-review process
 - [ ] Firebase Cloud Messaging for background/terminated incoming calls
-- [ ] Busy-state and simultaneous-call behavior under load
+- [x] Concurrent invitation and duplicate-accept integration tests
+- [ ] Load tests under many simultaneous callers
 - [ ] Call history UI and missed-call status
 - [x] Basic privacy controls, user blocking and abuse-report submission
 
@@ -52,7 +53,7 @@ Pars Call is a standalone product. Its account system and API are independent of
 - [ ] Install and verify on at least two physical Android devices
 - [ ] Network-quality telemetry and reconnect UX
 - [ ] Bluetooth, wired headset, speaker and earpiece validation
-- [ ] Background/foreground call lifecycle and Android foreground service
+- [x] Android foreground service and persistent active-call notification (device validation pending)
 - [ ] TURN-only and restrictive-network tests
 - [ ] Battery and thermal profiling
 - [ ] Signed release build and release QA

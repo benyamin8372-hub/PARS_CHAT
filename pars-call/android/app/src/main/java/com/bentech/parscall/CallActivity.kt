@@ -67,6 +67,25 @@ class CallActivity : ComponentActivity() {
             return
         }
 
+        try {
+            CallForegroundService.start(
+                context = this,
+                serverUrl = serverUrl,
+                token = token,
+                roomName = roomName,
+                authToken = authToken,
+                invitationId = invitationId,
+            )
+        } catch (exception: Exception) {
+            Toast.makeText(
+                this,
+                exception.message ?: "سرویس تماس در پس‌زمینه شروع نشد.",
+                Toast.LENGTH_LONG,
+            ).show()
+            finish()
+            return
+        }
+
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -94,6 +113,7 @@ class CallActivity : ComponentActivity() {
     private fun closeCall(authToken: String, invitationId: String) {
         if (endingCall) return
         endingCall = true
+        CallForegroundService.stop(this)
         lifecycleScope.launch {
             runCatching { CallApi.end(authToken, invitationId) }
             finish()
