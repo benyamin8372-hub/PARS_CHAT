@@ -63,7 +63,7 @@ object RemoteSearchClient {
                 if (title.isBlank() || rawUrl.isBlank()) continue
                 val resolvedUrl = if (rawUrl.startsWith("/")) origin + rawUrl else rawUrl
                 val resultUri = Uri.parse(resolvedUrl)
-                if (!sameOrigin(baseUri, resultUri)) continue
+                if (!isSafeExternalResult(resultUri)) continue
                 add(
                     RemoteSearchResult(
                         title = title.take(180),
@@ -133,13 +133,31 @@ object RemoteSearchClient {
         }
     }
 
-    private fun sameOrigin(base: Uri, target: Uri): Boolean =
-        base.scheme == target.scheme &&
-            base.host.equals(target.host, ignoreCase = true) &&
-            effectivePort(base) == effectivePort(target)
-
-    private fun effectivePort(uri: Uri): Int =
-        uri.port.takeIf { it >= 0 } ?: if (uri.scheme == "https") 443 else 80
+    private fun isSafeExternalResult(uri: Uri): Boolean {
+        if (uri.scheme != "https" || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) return false
+        val host = uri.host.orEmpty().lowercase()
+        if (
+            host == "localhost" || host.endsWith(".local") ||
+            host.endsWith(".lan") || host.endsWith(".home") ||
+            host == "metadata.google.internal"
+        ) return false
+        if (host.contains(":")) {
+            if (host == "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:")) return false
+        }
+        val octets = host.split(".")
+        if (octets.size == 4) {
+            val numbers = octets.map { it.toIntOrNull() ?: return false }
+            if (numbers.any { it !in 0..255 }) return false
+            if (
+                numbers[0] == 0 || numbers[0] == 10 || numbers[0] == 127 ||
+                (numbers[0] == 169 && numbers[1] == 254) ||
+                (numbers[0] == 172 && numbers[1] in 16..31) ||
+                (numbers[0] == 192 && numbers[1] == 168) ||
+                numbers[0] >= 224
+            ) return false
+        }
+        return true
+    }
 
     private fun readLimited(input: java.io.InputStream, maxBytes: Int): String {
         val output = ByteArrayOutputStream()
