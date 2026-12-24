@@ -106,7 +106,7 @@ object RemoteSearchClient {
             connection.readTimeout = READ_TIMEOUT_MS
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", "PARS-Search/0.4")
+            connection.setRequestProperty("User-Agent", "PARS-Search/0.6")
 
             val status = connection.responseCode
             if (status != HttpURLConnection.HTTP_OK) {
@@ -160,8 +160,7 @@ object RemoteSearchClient {
                 (numbers[0] == 100 && numbers[1] in 64..127) ||
                 (numbers[0] == 169 && numbers[1] == 254) ||
                 (numbers[0] == 172 && numbers[1] in 16..31) ||
-                (numbers[0] == 192 && numbers[1] == 168) ||
-                numbers[0] >= 224
+                (numbers[0] == 192 && numbers[1] == 168)
             ) return false
         }
         return true
