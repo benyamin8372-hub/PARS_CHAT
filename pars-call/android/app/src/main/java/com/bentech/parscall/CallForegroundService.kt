@@ -60,8 +60,8 @@ class CallForegroundService : Service() {
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_pars_call_notification)
-            .setContentTitle("Pars Call · تماس فعال")
-            .setContentText("برای بازگشت به تماس لمس کنید.")
+            .setContentTitle("Pars Call · تماس در حال اتصال")
+            .setContentText("برای بازگشت به صفحه تماس لمس کنید.")
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
@@ -76,7 +76,12 @@ class CallForegroundService : Service() {
             0
         }
 
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+        } catch (exception: Exception) {
+            android.util.Log.e("ParsCallService", "Could not start call foreground service", exception)
+            stopSelf(startId)
+        }
         return START_NOT_STICKY
     }
 
