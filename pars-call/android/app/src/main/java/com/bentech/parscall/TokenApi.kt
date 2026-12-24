@@ -16,14 +16,14 @@ object TokenApi {
     suspend fun requestToken(
         roomName: String,
         displayName: String,
-        sessionToken: String,
+        authToken: String,
     ): JoinTokenResponse = withContext(Dispatchers.IO) {
         val baseUrl = BuildConfig.CALL_API_URL.trimEnd('/')
         require(!baseUrl.contains(".example")) {
             "آدرس سرور Pars Call هنوز در تنظیمات Android تعریف نشده است."
         }
-        require(sessionToken.isNotBlank()) {
-            "نشست PARS CHAT معتبر نیست؛ دوباره وارد حساب شوید."
+        require(authToken.isNotBlank()) {
+            "نشست Pars Call معتبر نیست؛ دوباره وارد حساب شوید."
         }
 
         val connection = (URL("$baseUrl/api/calls/token").openConnection() as HttpURLConnection).apply {
@@ -32,7 +32,7 @@ object TokenApi {
             readTimeout = 12_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Authorization", "Bearer $sessionToken")
+            setRequestProperty("Authorization", "Bearer $authToken")
         }
 
         try {

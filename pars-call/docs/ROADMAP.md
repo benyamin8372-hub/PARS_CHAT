@@ -1,30 +1,46 @@
 # Pars Call roadmap
 
+Pars Call is a standalone product. Its account system and API are independent of PARS CHAT.
+
 ## Milestone 1 — Core media foundation
 
 - [x] Android Compose project structure
 - [x] LiveKit Android SDK 2.32.0 integration
 - [x] 1080p capture target, explicit H.264 preference, 2.7 Mbps publish ceiling and H360/H720 simulcast layers
 - [x] Adaptive stream and dynacast
-- [x] Room-scoped token issuer API scaffold with short-lived LiveKit tokens
+- [x] Short-lived room-scoped LiveKit token issuer scaffold
 - [x] Mic, camera, camera flip and leave-call controls
 - [x] Android debug APK compiled successfully in GitHub Actions (2026-12-24)
-- [x] CI workflow configured to retain the debug APK as a downloadable artifact (14 days; verify on the next run)
-- [ ] Connect to the actual PARS CHAT account/session provider
+- [x] CI workflow configured to retain the debug APK as a downloadable artifact (14 days)
+
+## Milestone 2 — Standalone accounts and authorization
+
+- [x] PostgreSQL-backed standalone user accounts
+- [x] Unique, case-insensitive usernames (4–20 characters)
+- [x] Email + password registration
+- [x] Username + password login
+- [x] Salted scrypt password hashing
+- [x] Signed, seven-day Pars Call access tokens
+- [x] Android encrypted token storage using Android Keystore
+- [x] Remove the PARS CHAT session dependency from the Android client and API
+- [ ] Email ownership verification
+- [ ] Password reset flow with a configured email provider
+- [ ] Automated API tests for registration, duplicate usernames, login, rate limits and token expiry
 - [ ] Enforce server-side call invitation / room membership authorization before issuing a room token
-- [ ] Deploy LiveKit with public TLS and TURN/TLS
-- [ ] Install, run and verify on at least two physical Android devices
 
-## Milestone 2 — Incoming and outgoing calls
+## Milestone 3 — Calling lifecycle
 
-- [ ] Call invitation records and ringing state
-- [ ] Accept, decline, cancel, busy and timeout states
+- [ ] Direct call invitations by unique username
+- [ ] Ringing, accept, decline, cancel, busy and timeout states
 - [ ] Push notification integration for background incoming calls
 - [ ] Call history and missed-call status
 - [ ] Contact lookup and privacy controls
+- [ ] Abuse reporting and user blocking
 
-## Milestone 3 — Quality and resilience
+## Milestone 4 — Quality and resilience
 
+- [ ] Deploy LiveKit with public TLS and TURN/TLS
+- [ ] Install, run and verify on at least two physical Android devices
 - [ ] Network-quality telemetry and reconnect UX
 - [ ] Dynamic resolution / frame-rate selection by device capability
 - [ ] Bluetooth, wired headset, speaker and earpiece validation
@@ -32,7 +48,7 @@
 - [ ] TURN-only and restrictive-network tests
 - [ ] Battery and thermal profiling
 
-## Milestone 4 — Advanced communication
+## Milestone 5 — Advanced communication
 
 - [ ] Screen sharing
 - [ ] In-call chat and data messages
@@ -42,8 +58,8 @@
 
 ## Release gates
 
-Do not publish a production build until real account authentication and per-call authorization, token abuse controls, TLS, TURN, privacy policy, abuse reporting/blocking, permission handling, and multi-device QA are complete.
+Do not publish a production build until real account authentication, per-call authorization, email ownership/recovery, token abuse controls, TLS, TURN, privacy policy, abuse reporting/blocking, permission handling, and multi-device QA are complete.
 
-The current token API verifies a configured HS256 bearer token and issues a room-scoped LiveKit token. It does **not** yet prove that the authenticated user belongs to or was invited to the requested room. Do not expose this endpoint as a production calling service until that authorization check is backed by the real PARS CHAT data/session layer.
+The standalone authentication foundation is implemented, but it has not yet been deployed against a live PostgreSQL database. The room-token API still needs server-side invitation/membership authorization; until that is implemented, it must not be exposed as a production calling service.
 
-The repository's default main branch is currently only a placeholder; Pars Call lives on feature/pars-call-foundation as a standalone scaffold. It has not been merged into the parent PARS CHAT Android application.
+The repository's default `main` branch remains a placeholder. Pars Call is developed on `feature/pars-call-foundation` as a standalone app; there is no requirement to merge it into the PARS CHAT Android application.
