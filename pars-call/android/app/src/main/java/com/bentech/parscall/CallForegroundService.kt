@@ -49,7 +49,7 @@ class CallForegroundService : Service() {
             putExtra(CallActivity.EXTRA_ROOM_NAME, roomName)
             putExtra(CallActivity.EXTRA_AUTH_TOKEN, authToken)
             putExtra(CallActivity.EXTRA_INVITATION_ID, invitationId)
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         val contentIntent = PendingIntent.getActivity(
             this,
