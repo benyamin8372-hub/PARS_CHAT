@@ -28,6 +28,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("PORT must be a valid TCP port.");
 }
 
+class UnauthorizedError extends Error {}
+
 const app = express();
 app.disable("x-powered-by");
 app.use(helmet());
@@ -70,20 +72,30 @@ type VerifiedSession = {
 async function verifyParsChatSession(req: Request): Promise<VerifiedSession> {
   const authorization = req.header("authorization") ?? "";
   const match = /^Bearer\s+(.+)$/i.exec(authorization);
-  if (!match?.[1]) throw new Error("A valid PARS CHAT session is required.");
+  if (!match?.[1]) {
+    throw new UnauthorizedError("A valid PARS CHAT session is required.");
+  }
 
   const verificationOptions = sessionIssuer
     ? { algorithms: ["HS256"] as const, issuer: sessionIssuer }
     : { algorithms: ["HS256"] as const };
 
-  const { payload } = await jwtVerify(match[1], sessionJwtSecret, verificationOptions);
-  if (typeof payload.sub !== "string" || payload.sub.length < 1) {
-    throw new Error("The PARS CHAT session has no valid subject.");
+  const verified = await jwtVerify(
+    match[1],
+    sessionJwtSecret,
+    verificationOptions,
+  ).catch(() => {
+    throw new UnauthorizedError("PARS CHAT session is invalid or expired.");
+  });
+
+  if (typeof verified.payload.sub !== "string" || verified.payload.sub.length < 1) {
+    throw new UnauthorizedError("The PARS CHAT session has no valid subject.");
   }
 
   return {
-    userId: payload.sub,
-    sessionName: typeof payload.name === "string" ? payload.name : undefined,
+    userId: verified.payload.sub,
+    sessionName:
+      typeof verified.payload.name === "string" ? verified.payload.name : undefined,
   };
 }
 
@@ -136,7 +148,7 @@ app.post(
         expiresInSeconds: 900,
       });
     } catch (error) {
-      if (error instanceof Error && /session|required|subject/i.test(error.message)) {
+      if (error instanceof UnauthorizedError) {
         res.status(401).json({ error: "PARS CHAT authentication failed." });
         return;
       }
