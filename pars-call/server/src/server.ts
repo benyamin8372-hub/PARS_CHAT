@@ -195,8 +195,6 @@ function hashOpaqueToken(token: string): string {
 }
 
 const emailProvider = process.env.EMAIL_PROVIDER?.trim().toLowerCase() || "cloudflare";
-let etherealTransporterPromise: ReturnType<typeof nodemailer.createTestAccount> extends Promise<infer T> ? Promise<ReturnType<typeof nodemailer.createTransport>> : never;
-
 async function sendTransactionalEmail(to: string, subject: string, textBody: string, htmlBody: string): Promise<void> {
   if (emailProvider === "ethereal") {
     const testAccount = await nodemailer.createTestAccount();
