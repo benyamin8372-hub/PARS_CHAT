@@ -4,7 +4,8 @@
 
 - [x] Android Compose project structure
 - [x] LiveKit Android client dependency
-- [x] 1080p capture/publish target with adaptive stream, dynacast and simulcast
+- [x] 1080p capture target, explicit H.264 preference, 2.7 Mbps publish ceiling and H360/H720 simulcast layers
+- [x] Adaptive stream and dynacast
 - [x] Room-scoped token issuer API skeleton
 - [x] Mic, camera, camera flip and leave-call controls
 - [ ] Connect to the actual PARS CHAT account/session provider

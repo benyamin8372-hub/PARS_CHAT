@@ -32,11 +32,16 @@ import io.livekit.android.compose.local.RoomScope
 import io.livekit.android.compose.state.rememberTracks
 import io.livekit.android.compose.types.TrackReference
 import io.livekit.android.compose.ui.VideoTrackView
+import io.livekit.android.room.participant.AudioTrackPublishDefaults
+import io.livekit.android.room.participant.VideoTrackPublishDefaults
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoCodec
 import io.livekit.android.room.track.VideoPreset169
-import io.livekit.android.room.participant.VideoTrackPublishDefaults
+
+private const val PARS_CALL_VIDEO_MAX_BITRATE = 2_700_000
+private const val PARS_CALL_VIDEO_MAX_FPS = 30
 
 class CallActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,12 +92,25 @@ private fun ActiveCallScreen(
         RoomOptions(
             adaptiveStream = true,
             dynacast = true,
+            audioTrackPublishDefaults = AudioTrackPublishDefaults(
+                dtx = true,
+                red = true,
+            ),
             videoTrackCaptureDefaults = LocalVideoTrackOptions(
                 captureParams = VideoPreset169.H1080.capture,
             ),
             videoTrackPublishDefaults = VideoTrackPublishDefaults(
-                videoEncoding = VideoPreset169.H1080.encoding.copy(maxBitrate = 5_000_000),
+                videoEncoding = VideoPreset169.H1080.encoding.copy(
+                    maxBitrate = PARS_CALL_VIDEO_MAX_BITRATE,
+                    maxFps = PARS_CALL_VIDEO_MAX_FPS,
+                ),
+                videoCodec = VideoCodec.H264.codecName,
                 simulcast = true,
+                // Simulcast layers are ordered from smallest to largest.
+                simulcastLayers = listOf(
+                    VideoPreset169.H360,
+                    VideoPreset169.H720,
+                ),
             ),
         )
     }
