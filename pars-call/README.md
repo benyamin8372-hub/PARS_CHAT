@@ -1,16 +1,25 @@
 # PARS CALL
 
-Pars Call is the real-time audio/video calling module planned for PARS CHAT.
+Pars Call is the real-time audio/video calling module scaffold for PARS CHAT.
 
-## Phase 1 foundation
+## Current implementation
 
 - Native Android client built with Kotlin and Jetpack Compose.
 - WebRTC media transport through a LiveKit SFU.
-- One-to-one and multi-participant rooms using the same room model.
-- 1080p camera capture target, H.264 preference, 2.7 Mbps primary video ceiling, H360/H720 simulcast layers, adaptive stream and dynacast.
-- Short-lived room-scoped access tokens minted only by the backend.
+- Multi-participant room UI using LiveKit track subscriptions.
+- 1080p camera capture target, H.264 preference, 2.7 Mbps / 30 fps primary video ceiling, H360/H720 simulcast layers, adaptive stream and dynacast.
+- Short-lived room-scoped LiveKit access tokens minted only by the backend.
 - Microphone, camera, camera switching and leave-call controls.
-- A separate token issuer service that verifies a PARS CHAT session before issuing a LiveKit token.
+- Token API verifies a configured PARS CHAT HS256 bearer session.
+- GitHub Actions compiles the Android debug APK and stores it as a 14-day workflow artifact.
+
+## Important status
+
+This is **not a production-ready calling service** and is not yet merged into the parent PARS CHAT Android application. The repository's default main branch remains a placeholder; the implementation is isolated on feature/pars-call-foundation.
+
+The Android project compiles in CI, but a debug build is not equivalent to a tested release. Physical-device testing, actual account integration, call invitations, incoming-call push notifications, call history, production LiveKit deployment, TURN/TLS and restricted-network tests remain incomplete.
+
+The current API checks that a bearer session is valid, then mints a token for the room name sent by the client. It does **not** yet verify that the user is a member of, or has been invited to, that room. Do not expose it as a production endpoint until this room-authorization check is implemented against the actual PARS CHAT backend.
 
 ## Architecture
 
@@ -21,12 +30,12 @@ Pars Call is the real-time audio/video calling module planned for PARS CHAT.
                                       ├── TURN / ICE connectivity
                                       └── Audio/video tracks
 
-The SFU forwards encrypted WebRTC media packets and adapts video layers to subscriber bandwidth. It is preferable to a full mesh for rooms with more than a few participants. The server-side media layer can be self-hosted or managed; the Android client does not contain LiveKit API secrets.
+The SFU forwards encrypted WebRTC media packets and adapts video layers to subscriber bandwidth. It is preferable to a full mesh for rooms with more than a few participants. The Android client does not contain LiveKit API secrets.
 
 ## Repository layout
 
 - android/: standalone Android Studio project for the Pars Call feature.
-- server/: token issuer API. It must be integrated with PARS CHAT's real authentication provider before production.
+- server/: token issuer API. It must be integrated with PARS CHAT's real authentication and call-membership provider before production.
 - docs/ROADMAP.md: feature stages and release gates.
 - docs/QUALITY_PROFILE.md: media profile rationale and deployment checklist.
 
@@ -43,25 +52,22 @@ The client reads a session token from the PARS CHAT session contract:
 - SharedPreferences file: pars_chat_session
 - Key: access_token
 
-This is an integration seam for the parent PARS CHAT app. Do not paste a LiveKit API secret into the Android app.
+This is only an integration seam. The current repository does not include the parent app's authentication implementation. Do not paste a LiveKit API secret into the Android app.
 
 ### Token API
 
 1. Copy server/.env.example to server/.env.
 2. Set LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET.
 3. Configure PARS_CHAT_JWT_SECRET to match the real PARS CHAT HS256 session-signing key, or replace the verifier in server/src/server.ts with the actual PARS CHAT authentication verifier.
-4. Run npm install and npm run dev.
+4. Implement call invitation / room membership authorization before issuing room tokens.
+5. Run npm install and npm run dev.
 
-The token endpoint intentionally rejects requests without a verified PARS CHAT session. The sample HS256 verifier is an adapter contract, not proof that the existing PARS CHAT authentication already uses HS256.
+The sample HS256 verifier is an adapter contract, not proof that the existing PARS CHAT authentication already uses HS256.
 
-## Quality and limits
+## Quality profile and security boundaries
 
 The Android publisher requests a 1920×1080 camera source, prefers H.264, publishes a primary layer with a 2.7 Mbps / 30 fps ceiling, and explicitly configures H360 and H720 simulcast layers in ascending resolution order. Adaptive stream and dynacast are enabled. These are configuration targets, not guarantees: camera hardware, thermal state, server capacity, packet loss, lighting, motion and receiver bandwidth all affect actual quality.
 
-See docs/QUALITY_PROFILE.md for the rationale and deployment checklist.
+The first milestone uses the SDK's default encrypted WebRTC transport (DTLS-SRTP). Application-level end-to-end encryption (E2EE) is not enabled. Do not describe calls as application-level E2EE.
 
-The first milestone uses the SDK's default encrypted WebRTC transport (DTLS-SRTP). Application-level end-to-end encryption (E2EE) is not yet enabled in this scaffold; it must be designed and enabled consistently on all participants before describing calls as E2EE.
-
-## Status
-
-Scaffold committed on feature/pars-call-foundation. A successful build, real-account authentication integration, production LiveKit deployment, TURN reachability tests, incoming-call push notifications and device QA are still required before release.
+See docs/QUALITY_PROFILE.md and docs/ROADMAP.md before any deployment or release.
