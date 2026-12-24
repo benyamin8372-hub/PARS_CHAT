@@ -10,6 +10,7 @@ import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
+import nodemailer from "nodemailer";
 import { jwtVerify, SignJWT } from "jose";
 import { Pool } from "pg";
 import { AccessToken, RoomServiceClient } from "livekit-server-sdk";
@@ -193,7 +194,34 @@ function hashOpaqueToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
+const emailProvider = process.env.EMAIL_PROVIDER?.trim().toLowerCase() || "cloudflare";
+let etherealTransporterPromise: ReturnType<typeof nodemailer.createTestAccount> extends Promise<infer T> ? Promise<ReturnType<typeof nodemailer.createTransport>> : never;
+
 async function sendTransactionalEmail(to: string, subject: string, textBody: string, htmlBody: string): Promise<void> {
+  if (emailProvider === "ethereal") {
+    const testAccount = await nodemailer.createTestAccount();
+    const transporter = nodemailer.createTransport({
+      host: "smtp.ethereal.email",
+      port: 587,
+      secure: false,
+      auth: { user: testAccount.user, pass: testAccount.pass },
+    });
+    const info = await transporter.sendMail({
+      from: '"Pars Call (TEST)" <no-reply@pars-call.invalid>',
+      to,
+      subject,
+      text: textBody,
+      html: htmlBody,
+    });
+    const previewUrl = nodemailer.getTestMessageUrl(info);
+    if (previewUrl) console.info("[email:ethereal] Test message preview:", previewUrl);
+    return;
+  }
+
+  if (emailProvider !== "cloudflare") {
+    throw new EmailServiceUnavailable("EMAIL_PROVIDER must be cloudflare or ethereal.");
+  }
+
   if (!cloudflareAccountId || !cloudflareEmailApiToken || !emailFrom) {
     throw new EmailServiceUnavailable("Transactional email is not configured.");
   }
