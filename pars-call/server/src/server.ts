@@ -1,6 +1,5 @@
 import "dotenv/config";
 import { randomUUID, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
-import { promisify } from "node:util";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
@@ -27,7 +26,6 @@ if (Buffer.byteLength(authSecretValue, "utf8") < 32) {
 const authJwtSecret = new TextEncoder().encode(authSecretValue);
 const authIssuer = process.env.PARS_CALL_JWT_ISSUER?.trim() || "pars-call";
 const port = Number(process.env.PORT ?? 8080);
-const scrypt = promisify(scryptCallback);
 
 if (!livekitUrl.startsWith("wss://")) {
   throw new Error("LIVEKIT_URL must use wss:// in production.");
@@ -118,14 +116,24 @@ const tokenRequestSchema = z.object({
   displayName: z.string().trim().min(2).max(40),
 });
 
+function derivePasswordKey(password: string, salt: Buffer, keyLength: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    scryptCallback(
+      password,
+      salt,
+      keyLength,
+      { N: 16_384, r: 8, p: 1, maxmem: 128 * 1024 * 1024 },
+      (error, derivedKey) => {
+        if (error) reject(error);
+        else resolve(derivedKey);
+      },
+    );
+  });
+}
+
 async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
-  const derived = (await scrypt(password, salt, 64, {
-    N: 16_384,
-    r: 8,
-    p: 1,
-    maxmem: 128 * 1024 * 1024,
-  })) as Buffer;
+  const derived = await derivePasswordKey(password, salt, 64);
   return [
     "scrypt",
     "16384",
@@ -146,12 +154,7 @@ async function verifyPassword(password: string, encoded: string): Promise<boolea
     const salt = Buffer.from(saltValue, "base64url");
     const expected = Buffer.from(hashValue, "base64url");
     if (salt.length !== 16 || expected.length !== 64) return false;
-    const actual = (await scrypt(password, salt, expected.length, {
-      N: 16_384,
-      r: 8,
-      p: 1,
-      maxmem: 128 * 1024 * 1024,
-    })) as Buffer;
+    const actual = await derivePasswordKey(password, salt, expected.length);
     return timingSafeEqual(actual, expected);
   } catch {
     return false;
