@@ -13,7 +13,8 @@ data class RemoteSearchResult(
     val category: String,
     val snippet: String,
     val url: String,
-    val source: String
+    val source: String,
+    val external: Boolean = false
 )
 
 data class RemoteDocument(
@@ -63,14 +64,15 @@ object RemoteSearchClient {
                 if (title.isBlank() || rawUrl.isBlank()) continue
                 val resolvedUrl = if (rawUrl.startsWith("/")) origin + rawUrl else rawUrl
                 val resultUri = Uri.parse(resolvedUrl)
-                if (!sameOrigin(baseUri, resultUri)) continue
+                if (!isSafeResultUrl(baseUri, resultUri)) continue
                 add(
                     RemoteSearchResult(
                         title = title.take(180),
                         category = item.optString("category", "شبکه"),
                         snippet = item.optString("snippet").take(700),
                         url = resolvedUrl,
-                        source = item.optString("source").take(180)
+                        source = item.optString("source").take(180),
+                        external = item.optBoolean("external", false)
                     )
                 )
             }
@@ -104,7 +106,7 @@ object RemoteSearchClient {
             connection.readTimeout = READ_TIMEOUT_MS
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", "PARS-Search/0.4")
+            connection.setRequestProperty("User-Agent", "PARS-Search/0.6")
 
             val status = connection.responseCode
             if (status != HttpURLConnection.HTTP_OK) {
@@ -133,13 +135,36 @@ object RemoteSearchClient {
         }
     }
 
-    private fun sameOrigin(base: Uri, target: Uri): Boolean =
-        base.scheme == target.scheme &&
+    private fun isSafeResultUrl(base: Uri, target: Uri): Boolean {
+        val sameOrigin = base.scheme == target.scheme &&
             base.host.equals(target.host, ignoreCase = true) &&
-            effectivePort(base) == effectivePort(target)
-
-    private fun effectivePort(uri: Uri): Int =
-        uri.port.takeIf { it >= 0 } ?: if (uri.scheme == "https") 443 else 80
+            (base.port.takeIf { it >= 0 } ?: if (base.scheme == "https") 443 else 80) ==
+            (target.port.takeIf { it >= 0 } ?: if (target.scheme == "https") 443 else 80)
+        if (sameOrigin) return true
+        if (target.scheme != "https" || target.host.isNullOrBlank() || !target.userInfo.isNullOrBlank()) return false
+        val host = target.host.orEmpty().trim('[', ']').lowercase()
+        if (
+            host == "localhost" || host.endsWith(".local") ||
+            host.endsWith(".lan") || host.endsWith(".home") ||
+            host == "metadata.google.internal"
+        ) return false
+        if (host.contains(":")) {
+            if (host == "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:")) return false
+        }
+        val octets = host.split(".")
+        if (octets.size == 4) {
+            val numbers = octets.map { it.toIntOrNull() ?: return false }
+            if (numbers.any { it !in 0..255 }) return false
+            if (
+                numbers[0] == 0 || numbers[0] == 10 || numbers[0] == 127 || numbers[0] >= 224 ||
+                (numbers[0] == 100 && numbers[1] in 64..127) ||
+                (numbers[0] == 169 && numbers[1] == 254) ||
+                (numbers[0] == 172 && numbers[1] in 16..31) ||
+                (numbers[0] == 192 && numbers[1] == 168)
+            ) return false
+        }
+        return true
+    }
 
     private fun readLimited(input: java.io.InputStream, maxBytes: Int): String {
         val output = ByteArrayOutputStream()

@@ -1,8 +1,8 @@
 # PARS Search
 
-**PARS Search** is an offline-first Android search app plus an optional local-network search node. The Android app keeps its own searchable archive and can query a small server running on a computer inside the same Wi-Fi/LAN. It does not depend on Google or public internet for local-network results.
+**PARS Search** is an offline-first Android search app with an optional Cloudflare-hosted online search gateway and an optional local-network search node. The cloud gateway runs independently of the user's computer and uses public SearXNG instances as upstream search providers.
 
-## Current release: 0.4.0
+## Development version: 0.6.0
 
 - Persian RTL Android interface with a dark theme.
 - Local SQLite database with an FTS4 full-text index and relevance ranking.
@@ -11,9 +11,23 @@
 - Import UTF-8 text files, search and read them offline.
 - Bookmark, share, and delete imported content.
 - Complete JSON archive backup and restore, with confirmation before replacing current data.
-- Native local-network search API client: in-app result cards, full article retrieval, and save-for-offline.
+- Cloud search gateway integration: normalized SearXNG results appear inside the PARS interface; result links open the original HTTPS website.\n- Optional local-network search API client for a trusted LAN node.
 - Network-presence indicator that does not confuse a local network with public internet access.
 - Separate browser-based web-search fallback.
+
+## Cloud search gateway (0.6 preview)
+
+The Cloudflare Worker in [cloudflare/](cloudflare/) provides a stable HTTPS endpoint without requiring a personal computer or VPS to stay online. It queries public SearXNG community instances, normalizes results, and falls back to another configured instance when one fails.
+
+The Worker is deployed to the connected Cloudflare account at `https://pars-search-gateway.benyamin8372.workers.dev`. The Android app defaults to this endpoint. To redeploy or change settings, follow [cloudflare/README.md](cloudflare/README.md). To set a different endpoint manually, use **تنظیم جست‌وجوی آنلاین PARS** in the app:
+
+```
+https://pars-search-gateway.benyamin8372.workers.dev/search?q={query}
+```
+
+The free Cloudflare Workers plan has daily request and CPU limits. Public SearXNG instances are independently operated and can disable JSON, block automated traffic, or become unavailable. Therefore the gateway can remain hosted independently of your computer, but online search results are not guaranteed to be available 24/7. The offline archive remains available when the upstream services fail.
+
+Search queries are sent to the selected public SearXNG operator and may be forwarded to the search engines it uses. Do not send sensitive information in search queries. See [cloudflare/README.md](cloudflare/README.md) for deployment, limits, and privacy details.
 
 ## Run a local search node
 
@@ -75,7 +89,7 @@ A full-web search engine requires separate crawling, indexing, ranking, hosting,
 
 ## Build and verification
 
-GitHub Actions runs the Python local-node tests, Kotlin unit tests, builds the Android debug APK, and uploads a CI artifact.
+GitHub Actions runs Python node tests, Node.js Cloudflare Worker tests, Kotlin unit tests, builds the Android debug APK, and uploads a CI artifact.
 
 For local Android builds with Gradle 8.9 installed:
 
@@ -96,7 +110,7 @@ python -m unittest discover -s server/tests -v
 - The local node receives the query over the configured network.
 - On a private HTTP LAN, query traffic is not encrypted. Use a trusted network and avoid sensitive queries.
 - Imported text and saved articles are stored in the app's private SQLite database.
-- Browser searches leave the app through the external browser and configured provider.
+- Opening an online result leaves the app through the external browser and the original website.
 - The app requires no account and no app-specific cloud backend.
 - Manual backups are not encrypted.
 
