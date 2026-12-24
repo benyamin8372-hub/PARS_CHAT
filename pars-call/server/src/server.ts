@@ -195,6 +195,10 @@ function hashOpaqueToken(token: string): string {
 }
 
 const emailProvider = process.env.EMAIL_PROVIDER?.trim().toLowerCase() || "cloudflare";
+const fixedTestVerificationCode =
+  emailProvider === "console_test" && process.env.PARS_CALL_TEST_VERIFICATION_CODE?.trim() === "1234"
+    ? "1234"
+    : null;
 async function sendTransactionalEmail(to: string, subject: string, textBody: string, htmlBody: string): Promise<void> {
   if (emailProvider === "console_test") {
     const code = textBody.match(/Use this verification code in the Pars Call app:\s*([A-Za-z0-9_-]{20,})/i)?.[1];
@@ -410,7 +414,7 @@ app.post(
         return;
       }
 
-      const verificationToken = createOpaqueToken();
+      const verificationToken = fixedTestVerificationCode ?? createOpaqueToken();
       await pool.query(
         `INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
          VALUES ($1, $2, NOW() + INTERVAL '30 minutes')`,
@@ -418,7 +422,7 @@ app.post(
       );
 
       try {
-        await sendVerificationEmail(user.email, verificationToken);
+        if (!fixedTestVerificationCode) await sendVerificationEmail(user.email, verificationToken);
       } catch (error) {
         console.warn("Pars Call verification email could not be delivered.");
         res.status(503).json({
@@ -512,14 +516,14 @@ app.post(
         return;
       }
 
-      const verificationToken = createOpaqueToken();
+      const verificationToken = fixedTestVerificationCode ?? createOpaqueToken();
       await pool.query("DELETE FROM email_verification_tokens WHERE user_id = $1", [user.id]);
       await pool.query(
         `INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
          VALUES ($1, $2, NOW() + INTERVAL '30 minutes')`,
         [user.id, hashOpaqueToken(verificationToken)],
       );
-      await sendVerificationEmail(user.email, verificationToken);
+      if (!fixedTestVerificationCode) await sendVerificationEmail(user.email, verificationToken);
       res.status(200).json({ message: "A new verification code has been sent." });
     } catch (error) {
       if (error instanceof EmailServiceUnavailable) {
