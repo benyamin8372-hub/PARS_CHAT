@@ -479,7 +479,7 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                                 if (remoteResults.isNotEmpty()) {
                                     item {
                                         Text(
-                                            "نتایج شبکه محلی برای «$remoteQuery»",
+                                            "نتایج جست‌وجوی آنلاین برای «$remoteQuery»",
                                             modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold
@@ -489,20 +489,14 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                                         RemoteResultCard(
                                             result = remote,
                                             onOpen = {
-                                                scope.launch {
-                                                    remoteLoading = true
-                                                    val outcome = runCatching {
-                                                        withContext(Dispatchers.IO) {
-                                                            RemoteSearchClient.fetchDocument(remote.url)
-                                                        }
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(remote.url))
+                                                    )
+                                                }.onFailure {
+                                                    scope.launch {
+                                                        snackbar.showSnackbar("بازکردن پیوند ناموفق بود.")
                                                     }
-                                                    remoteLoading = false
-                                                    outcome.onSuccess { selectedRemote = it }
-                                                        .onFailure {
-                                                            snackbar.showSnackbar(
-                                                                it.message ?: "بازکردن مطلب شبکه ناموفق بود."
-                                                            )
-                                                        }
                                                 }
                                             }
                                         )
@@ -512,7 +506,7 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                         }
 
                         Text(
-                            "نسخه ۰٫۴ • جست‌وجوی آفلاین و شبکه محلی",
+                            "نسخه ۰٫۶ • جست‌وجوی آفلاین و ابری",
                             modifier = Modifier.fillMaxWidth(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
@@ -567,17 +561,17 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
     if (showNodeSettings) {
         AlertDialog(
             onDismissRequest = { showNodeSettings = false },
-            title = { Text("تنظیم موتور جست‌وجوی محلی") },
+            title = { Text("تنظیم موتور جست‌وجوی PARS") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("نشانی API باید به مسیر /search برسد و پارامتر q را با {query} دریافت کند.")
+                    Text("نشانی درگاه ابری PARS باید مسیر /search و پارامتر q را با {query} دریافت کند.")
                     OutlinedTextField(
                         value = nodeTemplateDraft,
                         onValueChange = { nodeTemplateDraft = it },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 2,
                         label = { Text("نشانی جست‌وجوی شبکه") },
-                        placeholder = { Text("http://192.168.1.10:8765/search?q={query}") }
+                        placeholder = { Text("https://YOUR-WORKER.workers.dev/search?q={query}") }
                     )
                     Text(
                         "HTTP فقط برای میزبان‌های شبکه خصوصی یا نام‌های محلی پذیرفته می‌شود. " +
