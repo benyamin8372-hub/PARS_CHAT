@@ -1,5 +1,11 @@
 import "dotenv/config";
-import { randomUUID, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  scrypt as scryptCallback,
+  timingSafeEqual,
+} from "node:crypto";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
@@ -25,6 +31,10 @@ if (Buffer.byteLength(authSecretValue, "utf8") < 32) {
 }
 const authJwtSecret = new TextEncoder().encode(authSecretValue);
 const authIssuer = process.env.PARS_CALL_JWT_ISSUER?.trim() || "pars-call";
+const cloudflareAccountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+const cloudflareEmailApiToken = process.env.CLOUDFLARE_EMAIL_API_TOKEN?.trim();
+const emailFrom = process.env.EMAIL_FROM?.trim();
+const emailFromName = process.env.EMAIL_FROM_NAME?.trim() || "Pars Call";
 const port = Number(process.env.PORT ?? 8080);
 
 if (!livekitUrl.startsWith("wss://")) {
@@ -41,17 +51,29 @@ const pool = new Pool({
 });
 
 class UnauthorizedError extends Error {}
+class EmailServiceUnavailable extends Error {}
 
 type UserRow = {
   id: string;
   username: string;
   email: string;
   password_hash: string;
+  email_verified_at?: string | null;
 };
 
 type AuthenticatedUser = {
   userId: string;
   username: string;
+};
+
+type InvitationRow = {
+  id: string;
+  room_name: string;
+  status: string;
+  expires_at: string;
+  created_at: string;
+  caller_username?: string;
+  callee_username?: string;
 };
 
 const app = express();
@@ -92,6 +114,14 @@ const tokenRateLimit = rateLimit({
   message: { error: "Too many token requests. Try again shortly." },
 });
 
+const callRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 12,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many call requests. Try again shortly." },
+});
+
 const usernameSchema = z
   .string()
   .trim()
@@ -100,9 +130,16 @@ const usernameSchema = z
   .regex(/^[A-Za-z0-9_]+$/)
   .transform((value) => value.toLowerCase());
 
+const emailSchema = z
+  .string()
+  .trim()
+  .email()
+  .max(254)
+  .transform((value) => value.toLowerCase());
+
 const registerSchema = z.object({
   username: usernameSchema,
-  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  email: emailSchema,
   password: z.string().min(10).max(128),
 });
 
@@ -110,6 +147,17 @@ const loginSchema = z.object({
   username: usernameSchema,
   password: z.string().min(1).max(128),
 });
+
+const resendVerificationSchema = loginSchema;
+const verifyEmailSchema = z.object({ token: z.string().trim().min(20).max(200) });
+const forgotPasswordSchema = z.object({ email: emailSchema });
+const resetPasswordSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+  password: z.string().min(10).max(128),
+});
+
+const invitationSchema = z.object({ recipientUsername: usernameSchema });
+const invitationIdSchema = z.string().uuid();
 
 const tokenRequestSchema = z.object({
   roomName: z.string().trim().min(3).max(48).regex(/^[A-Za-z0-9_-]+$/),
@@ -161,6 +209,76 @@ async function verifyPassword(password: string, encoded: string): Promise<boolea
   }
 }
 
+function createOpaqueToken(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+function hashOpaqueToken(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+async function sendTransactionalEmail(to: string, subject: string, textBody: string, htmlBody: string): Promise<void> {
+  if (!cloudflareAccountId || !cloudflareEmailApiToken || !emailFrom) {
+    throw new EmailServiceUnavailable("Transactional email is not configured.");
+  }
+
+  const response = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cloudflareAccountId)}/email/sending/send`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${cloudflareEmailApiToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        to,
+        from: { address: emailFrom, name: emailFromName },
+        subject,
+        text: textBody,
+        html: htmlBody,
+      }),
+      signal: AbortSignal.timeout(12_000),
+    },
+  );
+
+  const result = await response.json().catch(() => null) as
+    | { success?: boolean; errors?: Array<{ message?: string }> }
+    | null;
+
+  if (!response.ok || result?.success !== true) {
+    const reason = result?.errors?.[0]?.message;
+    throw new EmailServiceUnavailable(
+      typeof reason === "string" ? reason : "The transactional email provider rejected the message.",
+    );
+  }
+}
+
+async function sendVerificationEmail(email: string, token: string): Promise<void> {
+  const textBody = [
+    "Welcome to Pars Call.",
+    "",
+    "Use this verification code in the Pars Call app:",
+    token,
+    "",
+    "This code expires in 30 minutes. If you did not create this account, ignore this message.",
+  ].join("\n");
+  const htmlBody = `<div style="font-family:Arial,sans-serif;line-height:1.6"><h2>Verify your Pars Call email</h2><p>Enter this code in the Pars Call app:</p><p style="font-size:22px;font-weight:bold;letter-spacing:2px">${token}</p><p>This code expires in 30 minutes. Ignore this email if you did not create this account.</p></div>`;
+  await sendTransactionalEmail(email, "Verify your Pars Call email", textBody, htmlBody);
+}
+
+async function sendPasswordResetEmail(email: string, token: string): Promise<void> {
+  const textBody = [
+    "A password reset was requested for your Pars Call account.",
+    "",
+    "Enter this one-time code in the Pars Call app:",
+    token,
+    "",
+    "This code expires in 30 minutes. If you did not request a reset, ignore this message.",
+  ].join("\n");
+  const htmlBody = `<div style="font-family:Arial,sans-serif;line-height:1.6"><h2>Reset your Pars Call password</h2><p>Enter this one-time code in the Pars Call app:</p><p style="font-size:22px;font-weight:bold;letter-spacing:2px">${token}</p><p>This code expires in 30 minutes. If you did not request a reset, ignore this message.</p></div>`;
+  await sendTransactionalEmail(email, "Reset your Pars Call password", textBody, htmlBody);
+}
+
 async function createAccessToken(user: Pick<UserRow, "id" | "username">): Promise<string> {
   return new SignJWT({ username: user.username })
     .setProtectedHeader({ alg: "HS256" })
@@ -205,6 +323,23 @@ function sendValidationError(res: Response, message: string, issues: z.ZodIssue[
   });
 }
 
+function requireAuth(
+  handler: (req: Request, res: Response, user: AuthenticatedUser, next: NextFunction) => Promise<void>,
+) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const session = await authenticate(req);
+      await handler(req, res, session, next);
+    } catch (error) {
+      if (error instanceof UnauthorizedError) {
+        res.status(401).json({ error: "Pars Call authentication failed." });
+        return;
+      }
+      next(error);
+    }
+  };
+}
+
 app.get("/health", (_req, res) => {
   res.status(200).json({ ok: true, service: "pars-call-api" });
 });
@@ -226,13 +361,12 @@ app.post(
 
       const { username, email, password } = parsed.data;
       const passwordHash = await hashPassword(password);
-      const userId = randomUUID();
       const inserted = await pool.query<UserRow>(
         `INSERT INTO users (id, username, email, password_hash)
          VALUES ($1, $2, $3, $4)
          ON CONFLICT DO NOTHING
          RETURNING id, username, email, password_hash`,
-        [userId, username, email, passwordHash],
+        [randomUUID(), username, email, passwordHash],
       );
 
       const user = inserted.rows[0];
@@ -253,13 +387,206 @@ app.post(
         return;
       }
 
-      const accessToken = await createAccessToken(user);
+      const verificationToken = createOpaqueToken();
+      await pool.query(
+        `INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
+         VALUES ($1, $2, NOW() + INTERVAL '30 minutes')`,
+        [user.id, hashOpaqueToken(verificationToken)],
+      );
+
+      try {
+        await sendVerificationEmail(user.email, verificationToken);
+      } catch (error) {
+        console.warn("Pars Call verification email could not be delivered.");
+        res.status(503).json({
+          code: "EMAIL_DELIVERY_UNAVAILABLE",
+          error: "Your account was created, but the verification email could not be sent yet. Please try resending after email service is configured.",
+        });
+        return;
+      }
+
       res.status(201).json({
-        accessToken,
-        tokenType: "Bearer",
-        expiresInSeconds: 604800,
+        verificationRequired: true,
+        message: "Check your email for the verification code.",
         user: { id: user.id, username: user.username, email: user.email },
       });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+app.post(
+  "/api/auth/email/verify",
+  authRateLimit,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const parsed = verifyEmailSchema.safeParse(req.body);
+      if (!parsed.success) {
+        sendValidationError(res, "Enter the verification code from your email.", parsed.error.issues);
+        return;
+      }
+
+      const tokenHash = hashOpaqueToken(parsed.data.token);
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const match = await client.query<{ user_id: string }>(
+          `SELECT user_id FROM email_verification_tokens
+           WHERE token_hash = $1 AND expires_at > NOW()
+           FOR UPDATE`,
+          [tokenHash],
+        );
+        const token = match.rows[0];
+        if (!token) {
+          await client.query("ROLLBACK");
+          res.status(400).json({ code: "INVALID_OR_EXPIRED_CODE", error: "The verification code is invalid or expired." });
+          return;
+        }
+
+        await client.query(
+          "UPDATE users SET email_verified_at = NOW() WHERE id = $1",
+          [token.user_id],
+        );
+        await client.query("DELETE FROM email_verification_tokens WHERE user_id = $1", [token.user_id]);
+        await client.query("COMMIT");
+        res.status(200).json({ verified: true, message: "Email verified. You can now sign in." });
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+app.post(
+  "/api/auth/email/resend-verification",
+  authRateLimit,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const parsed = resendVerificationSchema.safeParse(req.body);
+      if (!parsed.success) {
+        sendValidationError(res, "Enter your username and password.", parsed.error.issues);
+        return;
+      }
+
+      const found = await pool.query<UserRow>(
+        "SELECT id, username, email, password_hash, email_verified_at FROM users WHERE username = $1 LIMIT 1",
+        [parsed.data.username],
+      );
+      const user = found.rows[0];
+      const passwordMatches = user ? await verifyPassword(parsed.data.password, user.password_hash) : false;
+      if (!user || !passwordMatches) {
+        res.status(401).json({ error: "Username or password is incorrect." });
+        return;
+      }
+      if (user.email_verified_at) {
+        res.status(409).json({ error: "This email address is already verified. Sign in instead." });
+        return;
+      }
+
+      const verificationToken = createOpaqueToken();
+      await pool.query("DELETE FROM email_verification_tokens WHERE user_id = $1", [user.id]);
+      await pool.query(
+        `INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
+         VALUES ($1, $2, NOW() + INTERVAL '30 minutes')`,
+        [user.id, hashOpaqueToken(verificationToken)],
+      );
+      await sendVerificationEmail(user.email, verificationToken);
+      res.status(200).json({ message: "A new verification code has been sent." });
+    } catch (error) {
+      if (error instanceof EmailServiceUnavailable) {
+        res.status(503).json({ error: "Email delivery is not configured yet." });
+        return;
+      }
+      next(error);
+    }
+  },
+);
+
+app.post(
+  "/api/auth/password/forgot",
+  authRateLimit,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const parsed = forgotPasswordSchema.safeParse(req.body);
+      if (!parsed.success) {
+        sendValidationError(res, "Enter a valid email address.", parsed.error.issues);
+        return;
+      }
+
+      const found = await pool.query<UserRow>(
+        "SELECT id, username, email, password_hash FROM users WHERE email = $1 AND email_verified_at IS NOT NULL LIMIT 1",
+        [parsed.data.email],
+      );
+      const user = found.rows[0];
+      if (user) {
+        const resetToken = createOpaqueToken();
+        await pool.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [user.id]);
+        await pool.query(
+          `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+           VALUES ($1, $2, NOW() + INTERVAL '30 minutes')`,
+          [user.id, hashOpaqueToken(resetToken)],
+        );
+        try {
+          await sendPasswordResetEmail(user.email, resetToken);
+        } catch {
+          // Keep the response identical for known and unknown addresses.
+          console.warn("Pars Call password reset email could not be delivered.");
+        }
+      }
+
+      res.status(200).json({
+        message: "If a verified account exists for that email, a password reset code has been sent.",
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+app.post(
+  "/api/auth/password/reset",
+  authRateLimit,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const parsed = resetPasswordSchema.safeParse(req.body);
+      if (!parsed.success) {
+        sendValidationError(res, "Enter a valid reset code and a password of at least 10 characters.", parsed.error.issues);
+        return;
+      }
+
+      const newHash = await hashPassword(parsed.data.password);
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const match = await client.query<{ user_id: string }>(
+          `SELECT user_id FROM password_reset_tokens
+           WHERE token_hash = $1 AND expires_at > NOW()
+           FOR UPDATE`,
+          [hashOpaqueToken(parsed.data.token)],
+        );
+        const token = match.rows[0];
+        if (!token) {
+          await client.query("ROLLBACK");
+          res.status(400).json({ code: "INVALID_OR_EXPIRED_CODE", error: "The reset code is invalid or expired." });
+          return;
+        }
+
+        await client.query("UPDATE users SET password_hash = $1 WHERE id = $2", [newHash, token.user_id]);
+        await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [token.user_id]);
+        await client.query("COMMIT");
+        res.status(200).json({ message: "Password updated. Sign in with your new password." });
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
     } catch (error) {
       next(error);
     }
@@ -279,15 +606,20 @@ app.post(
 
       const { username, password } = parsed.data;
       const result = await pool.query<UserRow>(
-        "SELECT id, username, email, password_hash FROM users WHERE username = $1 LIMIT 1",
+        "SELECT id, username, email, password_hash, email_verified_at FROM users WHERE username = $1 LIMIT 1",
         [username],
       );
       const user = result.rows[0];
       const passwordMatches = user ? await verifyPassword(password, user.password_hash) : false;
-
-      // A single error avoids disclosing whether a username is registered.
       if (!user || !passwordMatches) {
         res.status(401).json({ code: "INVALID_CREDENTIALS", error: "Username or password is incorrect." });
+        return;
+      }
+      if (!user.email_verified_at) {
+        res.status(403).json({
+          code: "EMAIL_NOT_VERIFIED",
+          error: "Verify your email before signing in. You can request a new code from the verification screen.",
+        });
         return;
       }
 
@@ -306,78 +638,284 @@ app.post(
 
 app.get(
   "/api/auth/me",
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const session = await authenticate(req);
-      const result = await pool.query<{ id: string; username: string; email: string }>(
-        "SELECT id, username, email FROM users WHERE id = $1 LIMIT 1",
-        [session.userId],
-      );
-      const user = result.rows[0];
-      if (!user) {
-        res.status(401).json({ error: "Account is no longer available." });
-        return;
-      }
-      res.status(200).json({ user });
-    } catch (error) {
-      if (error instanceof UnauthorizedError) {
-        res.status(401).json({ error: "Authentication failed." });
-        return;
-      }
-      next(error);
+  requireAuth(async (_req, res, session) => {
+    const result = await pool.query<{ id: string; username: string; email: string; email_verified_at: string | null }>(
+      "SELECT id, username, email, email_verified_at FROM users WHERE id = $1 LIMIT 1",
+      [session.userId],
+    );
+    const user = result.rows[0];
+    if (!user) {
+      res.status(401).json({ error: "Account is no longer available." });
+      return;
     }
-  },
+    res.status(200).json({ user });
+  }),
+);
+
+app.post(
+  "/api/calls/invitations",
+  callRateLimit,
+  requireAuth(async (req, res, session) => {
+    const parsed = invitationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendValidationError(res, "Enter a valid Pars Call username.", parsed.error.issues);
+      return;
+    }
+
+    const recipientUsername = parsed.data.recipientUsername;
+    if (recipientUsername === session.username) {
+      res.status(400).json({ error: "You cannot call your own account." });
+      return;
+    }
+
+    const recipientResult = await pool.query<{ id: string; username: string }>(
+      "SELECT id, username FROM users WHERE username = $1 AND email_verified_at IS NOT NULL LIMIT 1",
+      [recipientUsername],
+    );
+    const recipient = recipientResult.rows[0];
+    if (!recipient) {
+      res.status(404).json({ error: "No verified Pars Call account was found for this username." });
+      return;
+    }
+
+    await pool.query(
+      "UPDATE call_invitations SET status = 'expired' WHERE status = 'pending' AND expires_at <= NOW()",
+    );
+    const existing = await pool.query<{ id: string }>(
+      "SELECT id FROM call_invitations WHERE caller_id = $1 AND callee_id = $2 AND status = 'pending' LIMIT 1",
+      [session.userId, recipient.id],
+    );
+    if (existing.rows[0]) {
+      res.status(409).json({ error: "You already have an outgoing invitation to this user." });
+      return;
+    }
+
+    const invitationId = randomUUID();
+    const roomName = `call_${randomUUID().replaceAll("-", "")}`;
+    const created = await pool.query<InvitationRow>(
+      `INSERT INTO call_invitations (id, caller_id, callee_id, room_name, status, expires_at)
+       VALUES ($1, $2, $3, $4, 'pending', NOW() + INTERVAL '90 seconds')
+       RETURNING id, room_name, status, expires_at, created_at`,
+      [invitationId, session.userId, recipient.id, roomName],
+    );
+
+    const invite = created.rows[0];
+    res.status(201).json({
+      id: invite.id,
+      roomName: invite.room_name,
+      recipientUsername: recipient.username,
+      status: invite.status,
+      expiresAt: invite.expires_at,
+    });
+  }),
+);
+
+app.get(
+  "/api/calls/invitations/incoming",
+  callRateLimit,
+  requireAuth(async (_req, res, session) => {
+    await pool.query(
+      "UPDATE call_invitations SET status = 'expired' WHERE status = 'pending' AND expires_at <= NOW()",
+    );
+    const result = await pool.query<InvitationRow>(
+      `SELECT ci.id, ci.room_name, ci.status, ci.expires_at, ci.created_at,
+              u.username AS caller_username
+       FROM call_invitations ci
+       JOIN users u ON u.id = ci.caller_id
+       WHERE ci.callee_id = $1 AND ci.status = 'pending' AND ci.expires_at > NOW()
+       ORDER BY ci.created_at DESC
+       LIMIT 20`,
+      [session.userId],
+    );
+    res.status(200).json({
+      invitations: result.rows.map((invite) => ({
+        id: invite.id,
+        roomName: invite.room_name,
+        callerUsername: invite.caller_username,
+        status: invite.status,
+        expiresAt: invite.expires_at,
+        createdAt: invite.created_at,
+      })),
+    });
+  }),
+);
+
+app.get(
+  "/api/calls/invitations/outgoing",
+  callRateLimit,
+  requireAuth(async (_req, res, session) => {
+    await pool.query(
+      "UPDATE call_invitations SET status = 'expired' WHERE status = 'pending' AND expires_at <= NOW()",
+    );
+    const result = await pool.query<InvitationRow>(
+      `SELECT ci.id, ci.room_name, ci.status, ci.expires_at, ci.created_at,
+              u.username AS callee_username
+       FROM call_invitations ci
+       JOIN users u ON u.id = ci.callee_id
+       WHERE ci.caller_id = $1 AND ci.created_at > NOW() - INTERVAL '1 day'
+       ORDER BY ci.created_at DESC
+       LIMIT 20`,
+      [session.userId],
+    );
+    res.status(200).json({
+      invitations: result.rows.map((invite) => ({
+        id: invite.id,
+        roomName: invite.room_name,
+        recipientUsername: invite.callee_username,
+        status: invite.status,
+        expiresAt: invite.expires_at,
+        createdAt: invite.created_at,
+      })),
+    });
+  }),
+);
+
+app.post(
+  "/api/calls/invitations/:id/accept",
+  callRateLimit,
+  requireAuth(async (req, res, session) => {
+    const id = invitationIdSchema.safeParse(req.params.id);
+    if (!id.success) {
+      res.status(400).json({ error: "Invalid invitation ID." });
+      return;
+    }
+    const result = await pool.query<InvitationRow>(
+      `UPDATE call_invitations
+       SET status = 'accepted', accepted_at = NOW(), updated_at = NOW()
+       WHERE id = $1 AND callee_id = $2 AND status = 'pending' AND expires_at > NOW()
+       RETURNING id, room_name, status, expires_at, created_at`,
+      [id.data, session.userId],
+    );
+    const invite = result.rows[0];
+    if (!invite) {
+      res.status(404).json({ error: "Invitation not found, expired or no longer available." });
+      return;
+    }
+    res.status(200).json({ id: invite.id, roomName: invite.room_name, status: invite.status });
+  }),
+);
+
+app.post(
+  "/api/calls/invitations/:id/decline",
+  callRateLimit,
+  requireAuth(async (req, res, session) => {
+    const id = invitationIdSchema.safeParse(req.params.id);
+    if (!id.success) {
+      res.status(400).json({ error: "Invalid invitation ID." });
+      return;
+    }
+    const result = await pool.query<{ id: string }>(
+      `UPDATE call_invitations SET status = 'declined', updated_at = NOW()
+       WHERE id = $1 AND callee_id = $2 AND status = 'pending' AND expires_at > NOW()
+       RETURNING id`,
+      [id.data, session.userId],
+    );
+    if (!result.rows[0]) {
+      res.status(404).json({ error: "Invitation not found, expired or no longer available." });
+      return;
+    }
+    res.status(200).json({ status: "declined" });
+  }),
+);
+
+app.post(
+  "/api/calls/invitations/:id/cancel",
+  callRateLimit,
+  requireAuth(async (req, res, session) => {
+    const id = invitationIdSchema.safeParse(req.params.id);
+    if (!id.success) {
+      res.status(400).json({ error: "Invalid invitation ID." });
+      return;
+    }
+    const result = await pool.query<{ id: string }>(
+      `UPDATE call_invitations SET status = 'cancelled', updated_at = NOW()
+       WHERE id = $1 AND caller_id = $2 AND status = 'pending'
+       RETURNING id`,
+      [id.data, session.userId],
+    );
+    if (!result.rows[0]) {
+      res.status(404).json({ error: "Outgoing invitation not found or no longer pending." });
+      return;
+    }
+    res.status(200).json({ status: "cancelled" });
+  }),
+);
+
+app.post(
+  "/api/calls/invitations/:id/end",
+  callRateLimit,
+  requireAuth(async (req, res, session) => {
+    const id = invitationIdSchema.safeParse(req.params.id);
+    if (!id.success) {
+      res.status(400).json({ error: "Invalid invitation ID." });
+      return;
+    }
+    const result = await pool.query<{ id: string }>(
+      `UPDATE call_invitations SET status = 'ended', updated_at = NOW()
+       WHERE id = $1 AND status = 'accepted' AND (caller_id = $2 OR callee_id = $2)
+       RETURNING id`,
+      [id.data, session.userId],
+    );
+    if (!result.rows[0]) {
+      res.status(404).json({ error: "Active call invitation not found." });
+      return;
+    }
+    res.status(200).json({ status: "ended" });
+  }),
 );
 
 app.post(
   "/api/calls/token",
   tokenRateLimit,
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const session = await authenticate(req);
-      const parsed = tokenRequestSchema.safeParse(req.body);
-      if (!parsed.success) {
-        sendValidationError(res, "Invalid roomName or displayName.", parsed.error.issues);
-        return;
-      }
-
-      const { roomName, displayName } = parsed.data;
-      // A fresh identity per device/session avoids a second device displacing
-      // an existing participant with the same account identity.
-      const participantIdentity = `${session.userId.slice(0, 48)}-${randomUUID()}`;
-      const participantName = displayName || session.username;
-
-      const accessToken = new AccessToken(livekitApiKey, livekitApiSecret, {
-        identity: participantIdentity,
-        name: participantName,
-        ttl: "15m",
-      });
-      accessToken.addGrant({
-        roomJoin: true,
-        room: roomName,
-        canPublish: true,
-        canSubscribe: true,
-        canPublishData: true,
-      });
-
-      const token = await accessToken.toJwt();
-      res.status(201).json({
-        serverUrl: livekitUrl,
-        roomName,
-        token,
-        expiresInSeconds: 900,
-      });
-    } catch (error) {
-      if (error instanceof UnauthorizedError) {
-        res.status(401).json({ error: "Pars Call authentication failed." });
-        return;
-      }
-      next(error);
+  requireAuth(async (req, res, session) => {
+    const parsed = tokenRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendValidationError(res, "Invalid roomName or displayName.", parsed.error.issues);
+      return;
     }
-  },
+
+    const { roomName, displayName } = parsed.data;
+    const membership = await pool.query<{ id: string }>(
+      `SELECT id FROM call_invitations
+       WHERE room_name = $1 AND status = 'accepted'
+         AND (caller_id = $2 OR callee_id = $2)
+       LIMIT 1`,
+      [roomName, session.userId],
+    );
+    if (!membership.rows[0]) {
+      res.status(403).json({ error: "You are not an accepted participant in this call." });
+      return;
+    }
+
+    const participantIdentity = `${session.userId.slice(0, 48)}-${randomUUID()}`;
+    const accessToken = new AccessToken(livekitApiKey, livekitApiSecret, {
+      identity: participantIdentity,
+      name: displayName || session.username,
+      ttl: "10m",
+    });
+    accessToken.addGrant({
+      roomJoin: true,
+      room: roomName,
+      canPublish: true,
+      canSubscribe: true,
+      canPublishData: true,
+    });
+
+    const token = await accessToken.toJwt();
+    res.status(201).json({
+      serverUrl: livekitUrl,
+      roomName,
+      token,
+      expiresInSeconds: 600,
+    });
+  }),
 );
 
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (error instanceof EmailServiceUnavailable) {
+    res.status(503).json({ error: "Email delivery is temporarily unavailable." });
+    return;
+  }
   console.error("Pars Call API error:", error);
   res.status(500).json({ error: "Internal server error." });
 });
@@ -389,10 +927,48 @@ async function initializeDatabase(): Promise<void> {
       username VARCHAR(20) NOT NULL UNIQUE,
       email VARCHAR(254) NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
+      email_verified_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       CONSTRAINT users_username_format CHECK (username ~ '^[a-z0-9_]{4,20}$')
     )
   `);
+  await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ");
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS email_verification_tokens (
+      id BIGSERIAL PRIMARY KEY,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash CHAR(64) NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id BIGSERIAL PRIMARY KEY,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash CHAR(64) NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS call_invitations (
+      id UUID PRIMARY KEY,
+      caller_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      callee_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      room_name VARCHAR(48) NOT NULL UNIQUE,
+      status VARCHAR(16) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'accepted', 'declined', 'cancelled', 'expired', 'ended')),
+      expires_at TIMESTAMPTZ NOT NULL,
+      accepted_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CHECK (caller_id <> callee_id)
+    )
+  `);
+  await pool.query("CREATE INDEX IF NOT EXISTS call_invitations_callee_status_idx ON call_invitations (callee_id, status, created_at DESC)");
+  await pool.query("CREATE INDEX IF NOT EXISTS call_invitations_caller_created_idx ON call_invitations (caller_id, created_at DESC)");
 }
 
 async function start(): Promise<void> {
