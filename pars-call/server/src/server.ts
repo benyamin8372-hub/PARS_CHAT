@@ -195,8 +195,11 @@ function hashOpaqueToken(token: string): string {
 }
 
 const emailProvider = process.env.EMAIL_PROVIDER?.trim().toLowerCase() || "cloudflare";
+const testVerificationUsername = process.env.PARS_CALL_TEST_USERNAME?.trim().toLowerCase();
 const fixedTestVerificationCode =
-  emailProvider === "console_test" && process.env.PARS_CALL_TEST_VERIFICATION_CODE?.trim() === "1234"
+  emailProvider === "console_test" &&
+  process.env.PARS_CALL_TEST_VERIFICATION_CODE?.trim() === "1234" &&
+  Boolean(testVerificationUsername)
     ? "1234"
     : null;
 async function sendTransactionalEmail(to: string, subject: string, textBody: string, htmlBody: string): Promise<void> {
@@ -414,7 +417,8 @@ app.post(
         return;
       }
 
-      const verificationToken = fixedTestVerificationCode ?? createOpaqueToken();
+      const useFixedTestCode = Boolean(fixedTestVerificationCode && user.username.toLowerCase() === testVerificationUsername);
+      const verificationToken = useFixedTestCode ? fixedTestVerificationCode! : createOpaqueToken();
       await pool.query(
         `INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
          VALUES ($1, $2, NOW() + INTERVAL '30 minutes')`,
@@ -422,7 +426,7 @@ app.post(
       );
 
       try {
-        if (!fixedTestVerificationCode) await sendVerificationEmail(user.email, verificationToken);
+        if (!useFixedTestCode) if (!useFixedTestCode) await sendVerificationEmail(user.email, verificationToken);
       } catch (error) {
         console.warn("Pars Call verification email could not be delivered.");
         res.status(503).json({
@@ -459,10 +463,12 @@ app.post(
       try {
         await client.query("BEGIN");
         const match = await client.query<{ user_id: string }>(
-          `SELECT user_id FROM email_verification_tokens
-           WHERE token_hash = $1 AND expires_at > NOW()
-           FOR UPDATE`,
-          [tokenHash],
+          `SELECT t.user_id FROM email_verification_tokens t
+           JOIN users u ON u.id = t.user_id
+           WHERE t.token_hash = $1 AND t.expires_at > NOW()
+             AND ($2::text IS NULL OR lower(u.username) = $2)
+           FOR UPDATE OF t`,
+          [tokenHash, parsed.data.token === "1234" ? testVerificationUsername ?? null : null],
         );
         const token = match.rows[0];
         if (!token) {
@@ -516,14 +522,15 @@ app.post(
         return;
       }
 
-      const verificationToken = fixedTestVerificationCode ?? createOpaqueToken();
+      const useFixedTestCode = Boolean(fixedTestVerificationCode && user.username.toLowerCase() === testVerificationUsername);
+      const verificationToken = useFixedTestCode ? fixedTestVerificationCode! : createOpaqueToken();
       await pool.query("DELETE FROM email_verification_tokens WHERE user_id = $1", [user.id]);
       await pool.query(
         `INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
          VALUES ($1, $2, NOW() + INTERVAL '30 minutes')`,
         [user.id, hashOpaqueToken(verificationToken)],
       );
-      if (!fixedTestVerificationCode) await sendVerificationEmail(user.email, verificationToken);
+      if (!useFixedTestCode) await sendVerificationEmail(user.email, verificationToken);
       res.status(200).json({ message: "A new verification code has been sent." });
     } catch (error) {
       if (error instanceof EmailServiceUnavailable) {
