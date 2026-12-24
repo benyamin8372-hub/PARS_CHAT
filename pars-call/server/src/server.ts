@@ -14,6 +14,17 @@ import { jwtVerify, SignJWT } from "jose";
 import { Pool } from "pg";
 import { AccessToken } from "livekit-server-sdk";
 import { z } from "zod";
+import {
+  forgotPasswordSchema,
+  invitationIdSchema,
+  invitationSchema,
+  loginSchema,
+  registerSchema,
+  resendVerificationSchema,
+  resetPasswordSchema,
+  tokenRequestSchema,
+  verifyEmailSchema,
+} from "./validation.js";
 
 const required = (key: string): string => {
   const value = process.env[key]?.trim();
@@ -120,48 +131,6 @@ const callRateLimit = rateLimit({
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: { error: "Too many call requests. Try again shortly." },
-});
-
-const usernameSchema = z
-  .string()
-  .trim()
-  .min(4)
-  .max(20)
-  .regex(/^[A-Za-z0-9_]+$/)
-  .transform((value) => value.toLowerCase());
-
-const emailSchema = z
-  .string()
-  .trim()
-  .email()
-  .max(254)
-  .transform((value) => value.toLowerCase());
-
-const registerSchema = z.object({
-  username: usernameSchema,
-  email: emailSchema,
-  password: z.string().min(10).max(128),
-});
-
-const loginSchema = z.object({
-  username: usernameSchema,
-  password: z.string().min(1).max(128),
-});
-
-const resendVerificationSchema = loginSchema;
-const verifyEmailSchema = z.object({ token: z.string().trim().min(20).max(200) });
-const forgotPasswordSchema = z.object({ email: emailSchema });
-const resetPasswordSchema = z.object({
-  token: z.string().trim().min(20).max(200),
-  password: z.string().min(10).max(128),
-});
-
-const invitationSchema = z.object({ recipientUsername: usernameSchema });
-const invitationIdSchema = z.string().uuid();
-
-const tokenRequestSchema = z.object({
-  roomName: z.string().trim().min(3).max(48).regex(/^[A-Za-z0-9_-]+$/),
-  displayName: z.string().trim().min(2).max(40),
 });
 
 function derivePasswordKey(password: string, salt: Buffer, keyLength: number): Promise<Buffer> {

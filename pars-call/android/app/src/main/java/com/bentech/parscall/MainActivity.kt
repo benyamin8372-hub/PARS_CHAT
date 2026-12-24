@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -48,25 +49,18 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (authToken.isNullOrBlank()) {
-                    AuthScreen(
-                        onAuthenticated = { token -> authToken = token },
-                    )
+                    AuthScreen(onAuthenticated = { token -> authToken = token })
                 } else {
                     HomeScreen(
                         authToken = authToken.orEmpty(),
-                        onJoin = { roomName, displayName, bearerToken ->
-                            TokenApi.requestToken(
-                                roomName = roomName,
-                                displayName = displayName,
-                                authToken = bearerToken,
-                            )
-                        },
-                        onCallReady = { response, roomName ->
+                        onCallReady = { response, roomName, invitationId ->
                             startActivity(
                                 Intent(this, CallActivity::class.java).apply {
                                     putExtra(CallActivity.EXTRA_SERVER_URL, response.serverUrl)
                                     putExtra(CallActivity.EXTRA_TOKEN, response.token)
                                     putExtra(CallActivity.EXTRA_ROOM_NAME, roomName)
+                                    putExtra(CallActivity.EXTRA_INVITATION_ID, invitationId)
+                                    putExtra(CallActivity.EXTRA_AUTH_TOKEN, authToken)
                                 },
                             )
                         },
@@ -98,12 +92,19 @@ private fun ParsCallTheme(content: @Composable () -> Unit) {
 private fun AuthScreen(onAuthenticated: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var isRegister by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf("login") }
     var username by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+
+    val isRegister = mode == "register"
+    val needsUsername = mode == "login" || mode == "register" || mode == "verify"
+    val needsEmail = isRegister || mode == "forgot"
+    val needsPassword = mode == "login" || isRegister || mode == "reset" || mode == "verify"
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -125,25 +126,36 @@ private fun AuthScreen(onAuthenticated: (String) -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = if (isRegister) "ساخت حساب مستقل Pars Call" else "ورود به حساب Pars Call",
+                text = when (mode) {
+                    "register" -> "ساخت حساب مستقل Pars Call"
+                    "verify" -> "تأیید ایمیل"
+                    "forgot" -> "بازیابی رمز عبور"
+                    "reset" -> "انتخاب رمز عبور جدید"
+                    else -> "ورود به حساب Pars Call"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = Color(0xFF9BAAC5),
             )
             Spacer(Modifier.height(26.dp))
 
-            OutlinedTextField(
-                value = username,
-                onValueChange = { username = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("آیدی یکتا") },
-                supportingText = {
-                    Text("۴ تا ۲۰ نویسه؛ فقط حروف انگلیسی، عدد و زیرخط")
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
-            )
-            if (isRegister) {
+            if (needsUsername) {
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("آیدی یکتا") },
+                    supportingText = {
+                        if (isRegister || mode == "login") {
+                            Text("۴ تا ۲۰ نویسه؛ حروف انگلیسی، عدد و زیرخط")
+                        }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
+                )
                 Spacer(Modifier.height(12.dp))
+            }
+
+            if (needsEmail) {
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
@@ -155,44 +167,88 @@ private fun AuthScreen(onAuthenticated: (String) -> Unit) {
                         keyboardType = KeyboardType.Email,
                     ),
                 )
+                Spacer(Modifier.height(12.dp))
             }
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("رمز عبور") },
-                supportingText = if (isRegister) {
-                    { Text("حداقل ۱۰ نویسه") }
-                } else {
-                    null
-                },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            )
-            Spacer(Modifier.height(18.dp))
+
+            if (mode == "verify" || mode == "reset") {
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { code = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("کد ارسال‌شده به ایمیل") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+
+            if (needsPassword) {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            when (mode) {
+                                "reset" -> "رمز عبور جدید"
+                                "verify" -> "رمز عبور حساب (برای ارسال مجدد کد)"
+                                else -> "رمز عبور"
+                            },
+                        )
+                    },
+                    supportingText = {
+                        if (mode == "register" || mode == "reset") Text("حداقل ۱۰ نویسه")
+                    },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                )
+                Spacer(Modifier.height(18.dp))
+            }
 
             Button(
                 onClick = {
                     error = null
+                    notice = null
                     scope.launch {
                         busy = true
                         try {
-                            val result = if (isRegister) {
-                                AuthApi.register(
-                                    username = username.trim(),
-                                    email = email.trim(),
-                                    password = password,
-                                )
-                            } else {
-                                AuthApi.login(
-                                    username = username.trim(),
-                                    password = password,
-                                )
+                            when (mode) {
+                                "register" -> {
+                                    AuthApi.register(username.trim(), email.trim(), password)
+                                    mode = "verify"
+                                    notice = "حساب ساخته شد. کد تأیید را از ایمیل بردار و وارد کن."
+                                }
+                                "verify" -> {
+                                    if (code.isNotBlank()) {
+                                        AuthApi.verifyEmail(code.trim())
+                                        mode = "login"
+                                        password = ""
+                                        code = ""
+                                        notice = "ایمیل تأیید شد. حالا با آیدی و رمز عبور وارد شو."
+                                    } else {
+                                        AuthApi.resendVerification(username.trim(), password)
+                                        notice = "کد تأیید تازه ارسال شد. ایمیل را بررسی کن."
+                                    }
+                                }
+                                "forgot" -> {
+                                    AuthApi.requestPasswordReset(email.trim())
+                                    mode = "reset"
+                                    notice = "در صورت وجود حساب تأییدشده، کد بازیابی به ایمیل ارسال می‌شود."
+                                }
+                                "reset" -> {
+                                    AuthApi.resetPassword(code.trim(), password)
+                                    mode = "login"
+                                    password = ""
+                                    code = ""
+                                    notice = "رمز عبور تغییر کرد. با رمز جدید وارد شو."
+                                }
+                                else -> {
+                                    val result = AuthApi.login(username.trim(), password)
+                                    AuthTokenStore.save(context, result.accessToken)
+                                    onAuthenticated(result.accessToken)
+                                }
                             }
-                            AuthTokenStore.save(context, result.accessToken)
-                            onAuthenticated(result.accessToken)
                         } catch (exception: Exception) {
                             error = exception.message ?: "ارتباط با سرور برقرار نشد."
                         } finally {
@@ -212,22 +268,63 @@ private fun AuthScreen(onAuthenticated: (String) -> Unit) {
                         strokeWidth = 2.dp,
                     )
                 } else {
-                    Text(if (isRegister) "ساخت حساب" else "ورود")
+                    Text(
+                        when (mode) {
+                            "register" -> "ساخت حساب"
+                            "verify" -> if (code.isBlank()) "ارسال دوبارهٔ کد" else "تأیید ایمیل"
+                            "forgot" -> "ارسال کد بازیابی"
+                            "reset" -> "تغییر رمز عبور"
+                            else -> "ورود"
+                        },
+                    )
                 }
+            }
+
+            if (mode == "verify" && code.isNotBlank()) {
+                TextButton(
+                    onClick = {
+                        code = ""
+                        error = null
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("ارسال دوبارهٔ کد") }
             }
 
             TextButton(
                 onClick = {
-                    isRegister = !isRegister
+                    mode = when (mode) {
+                        "login" -> "register"
+                        "register", "verify" -> "login"
+                        else -> "login"
+                    }
+                    code = ""
+                    password = ""
                     error = null
+                    notice = null
                 },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    if (isRegister) "از قبل حساب داری؟ ورود"
-                    else "حساب نداری؟ ثبت‌نام رایگان",
+                    when (mode) {
+                        "login" -> "حساب نداری؟ ثبت‌نام رایگان"
+                        "register", "verify" -> "بازگشت به ورود"
+                        else -> "بازگشت به ورود"
+                    },
                 )
+            }
+
+            if (mode == "login") {
+                TextButton(
+                    onClick = {
+                        mode = "forgot"
+                        error = null
+                        notice = null
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("رمز عبور را فراموش کرده‌ام") }
             }
 
             if (error != null) {
@@ -236,9 +333,17 @@ private fun AuthScreen(onAuthenticated: (String) -> Unit) {
                     color = Color(0xFFFF9A9A),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-            } else if (isRegister) {
+            }
+            if (notice != null) {
                 Text(
-                    text = "آیدی پس از ثبت‌نام برای همیشه به همان حساب اختصاص داده می‌شود و تکراری نخواهد بود.",
+                    text = notice.orEmpty(),
+                    color = Color(0xFF72D7CF),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (mode == "register") {
+                Text(
+                    text = "آیدی یکتا است و پس از ساخت حساب به همان کاربر اختصاص داده می‌شود. برای ورود، ایمیل باید تأیید شده باشد.",
                     color = Color(0xFF8190AA),
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -250,49 +355,107 @@ private fun AuthScreen(onAuthenticated: (String) -> Unit) {
 @Composable
 private fun HomeScreen(
     authToken: String,
-    onJoin: suspend (String, String, String) -> JoinTokenResponse,
-    onCallReady: (JoinTokenResponse, String) -> Unit,
+    onCallReady: (JoinTokenResponse, String, String) -> Unit,
     onLogout: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var roomName by remember { mutableStateOf("") }
-    var displayName by remember { mutableStateOf("") }
-    var pendingRoom by remember { mutableStateOf("") }
-    var pendingName by remember { mutableStateOf("") }
+    var recipientUsername by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("کاربر") }
+    var incomingInvitations by remember { mutableStateOf<List<CallInvitation>>(emptyList()) }
+    var outgoingInvitation by remember { mutableStateOf<CallInvitation?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var pendingAction by remember { mutableStateOf("none") }
+    var selectedIncoming by remember { mutableStateOf<CallInvitation?>(null) }
 
-    fun connect() {
-        val room = pendingRoom.trim()
-        val name = pendingName.trim()
-        if (!room.matches(Regex("^[A-Za-z0-9_-]{3,48}$"))) {
-            error = "شناسهٔ اتاق باید ۳ تا ۴۸ نویسه و فقط شامل حروف انگلیسی، عدد، خط تیره یا زیرخط باشد."
-            return
-        }
-        if (name.length !in 2..40) {
-            error = "نام نمایشی باید بین ۲ تا ۴۰ نویسه باشد."
-            return
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        val granted = result.values.all { it }
+        if (!granted) {
+            error = "برای تماس، دسترسی میکروفون و دوربین لازم است."
+            pendingAction = "none"
+            selectedIncoming = null
+            return@rememberLauncherForActivityResult
         }
 
         scope.launch {
             busy = true
             error = null
             try {
-                val response = onJoin(room, name, authToken)
-                onCallReady(response, room)
+                if (pendingAction == "outgoing") {
+                    outgoingInvitation = CallApi.invite(authToken, recipientUsername.trim())
+                    notice = "درخواست تماس ارسال شد. منتظر پاسخ کاربر هستیم."
+                } else if (pendingAction == "incoming") {
+                    val invite = selectedIncoming ?: return@launch
+                    val roomName = CallApi.accept(authToken, invite.id)
+                    val tokenResponse = TokenApi.requestToken(
+                        roomName = roomName,
+                        displayName = displayName.trim().ifBlank { "کاربر" },
+                        authToken = authToken,
+                    )
+                    onCallReady(tokenResponse, roomName, invite.id)
+                }
             } catch (exception: Exception) {
-                error = exception.message ?: "اتصال برقرار نشد."
+                error = exception.message ?: "عملیات تماس انجام نشد."
             } finally {
+                pendingAction = "none"
+                selectedIncoming = null
                 busy = false
             }
         }
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) { result ->
-        val granted = result.values.all { it }
-        if (granted) connect() else error = "برای تماس، دسترسی میکروفون و دوربین لازم است."
+    LaunchedEffect(authToken) {
+        while (true) {
+            try {
+                incomingInvitations = CallApi.incoming(authToken)
+            } catch (_: Exception) {
+                // A transient poll failure should not close the signed-in screen.
+            }
+            delay(4_000)
+        }
+    }
+
+    LaunchedEffect(authToken, outgoingInvitation?.id) {
+        val invitation = outgoingInvitation ?: return@LaunchedEffect
+        while (true) {
+            try {
+                val latest = CallApi.outgoing(authToken).firstOrNull { it.id == invitation.id }
+                when (latest?.status) {
+                    "accepted" -> {
+                        val response = TokenApi.requestToken(
+                            roomName = invitation.roomName,
+                            displayName = displayName.trim().ifBlank { "کاربر" },
+                            authToken = authToken,
+                        )
+                        onCallReady(response, invitation.roomName, invitation.id)
+                        outgoingInvitation = null
+                        notice = null
+                        return@LaunchedEffect
+                    }
+                    "declined" -> {
+                        notice = "${invitation.username} تماس را نپذیرفت."
+                        outgoingInvitation = null
+                        return@LaunchedEffect
+                    }
+                    "expired" -> {
+                        notice = "مهلت پاسخ به تماس تمام شد."
+                        outgoingInvitation = null
+                        return@LaunchedEffect
+                    }
+                    "cancelled", "ended" -> {
+                        notice = "درخواست تماس بسته شد."
+                        outgoingInvitation = null
+                        return@LaunchedEffect
+                    }
+                }
+            } catch (_: Exception) {
+                // Retry on the next poll while the invitation remains valid.
+            }
+            delay(3_000)
+        }
     }
 
     Surface(
@@ -315,75 +478,127 @@ private fun HomeScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "تماس صوتی و تصویری با کیفیت تطبیقی",
+                text = "تماس مستقیم با آیدی یکتای کاربران",
                 style = MaterialTheme.typography.titleMedium,
                 color = Color(0xFF9BAAC5),
             )
-            TextButton(onClick = onLogout) {
-                Text("خروج از حساب")
-            }
-            Spacer(Modifier.height(20.dp))
+            TextButton(onClick = onLogout) { Text("خروج از حساب") }
+            Spacer(Modifier.height(18.dp))
 
+            OutlinedTextField(
+                value = recipientUsername,
+                onValueChange = { recipientUsername = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("آیدی مخاطب") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
+            )
+            Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 value = displayName,
                 onValueChange = { displayName = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("نام نمایشی در تماس") },
+                label = { Text("نام نمایشی تماس") },
                 singleLine = true,
             )
-            Spacer(Modifier.height(14.dp))
-            OutlinedTextField(
-                value = roomName,
-                onValueChange = { roomName = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("شناسهٔ اتاق تماس") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
-            )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
 
             Button(
                 onClick = {
-                    pendingRoom = roomName
-                    pendingName = displayName
                     error = null
-                    permissionLauncher.launch(
-                        arrayOf(
-                            Manifest.permission.RECORD_AUDIO,
-                            Manifest.permission.CAMERA,
-                        ),
-                    )
+                    notice = null
+                    if (!recipientUsername.trim().matches(Regex("^[A-Za-z0-9_]{4,20}$"))) {
+                        error = "آیدی مخاطب باید ۴ تا ۲۰ نویسه و شامل حروف انگلیسی، عدد یا زیرخط باشد."
+                    } else {
+                        pendingAction = "outgoing"
+                        permissionLauncher.launch(
+                            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA),
+                        )
+                    }
                 },
-                enabled = !busy,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
+                enabled = !busy && outgoingInvitation == null,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(16.dp),
             ) {
-                if (busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.height(22.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    Text("ورود به تماس")
-                }
+                if (busy) CircularProgressIndicator(modifier = Modifier.height(22.dp), strokeWidth = 2.dp)
+                else Text("ارسال درخواست تماس")
             }
 
-            Spacer(Modifier.height(20.dp))
-            if (error != null) {
+            if (outgoingInvitation != null) {
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    text = error.orEmpty(),
-                    color = Color(0xFFFF9A9A),
+                    text = "در انتظار پاسخ ${outgoingInvitation?.username}…",
+                    color = Color(0xFF72D7CF),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-            } else {
+                TextButton(
+                    onClick = {
+                        val active = outgoingInvitation ?: return@TextButton
+                        scope.launch {
+                            runCatching { CallApi.cancel(authToken, active.id) }
+                            outgoingInvitation = null
+                            notice = "درخواست تماس لغو شد."
+                        }
+                    },
+                    enabled = !busy,
+                ) { Text("لغو درخواست") }
+            }
+
+            Spacer(Modifier.height(24.dp))
+            Text("تماس‌های ورودی", color = Color(0xFFEAF1FF), style = MaterialTheme.typography.titleMedium)
+            if (incomingInvitations.isEmpty()) {
                 Text(
-                    text = "حساب مستقل Pars Call فعال است. برای برقراری تماس، سرور تماس و سازوکار دعوت کاربران نیز باید راه‌اندازی شوند.",
+                    "در حال بررسی تماس‌های ورودی…",
                     color = Color(0xFF8190AA),
                     style = MaterialTheme.typography.bodySmall,
                 )
+            } else {
+                incomingInvitations.forEach { invite ->
+                    Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                        Text(
+                            text = "${invite.username} با شما تماس می‌گیرد",
+                            color = Color(0xFF9BAAC5),
+                        )
+                        androidx.compose.foundation.layout.Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = {
+                                    selectedIncoming = invite
+                                    pendingAction = "incoming"
+                                    permissionLauncher.launch(
+                                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA),
+                                    )
+                                },
+                                enabled = !busy,
+                            ) { Text("پاسخ") }
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        runCatching { CallApi.decline(authToken, invite.id) }
+                                        incomingInvitations = incomingInvitations.filterNot { it.id == invite.id }
+                                    }
+                                },
+                                enabled = !busy,
+                            ) { Text("رد تماس") }
+                        }
+                    }
+                }
             }
+
+            Spacer(Modifier.height(18.dp))
+            if (error != null) {
+                Text(error.orEmpty(), color = Color(0xFFFF9A9A), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (notice != null) {
+                Text(notice.orEmpty(), color = Color(0xFF72D7CF), style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "تماس ورودی در حال حاضر با بررسی دوره‌ای داخل برنامه دریافت می‌شود؛ اعلان تماس در پس‌زمینه هنوز نیاز به راه‌اندازی Firebase و Push دارد.",
+                color = Color(0xFF8190AA),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }

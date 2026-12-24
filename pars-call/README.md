@@ -2,54 +2,70 @@
 
 Pars Call is a **standalone Android audio/video calling app**. It has its own user accounts and does not depend on PARS CHAT.
 
-## Current implementation
+## Implemented
 
 - Native Android client built with Kotlin and Jetpack Compose.
 - Independent registration with a unique username, email address and password.
-- Login with username + password; email is collected during registration.
-- Usernames are normalized to lowercase and constrained to 4–20 characters: English letters, numbers and underscores.
-- PostgreSQL enforces unique usernames and email addresses, including concurrent registrations.
-- Passwords are stored as salted scrypt hashes; plaintext passwords are never stored.
-- Seven-day signed Pars Call access tokens, verified by the standalone API.
+- Login with username + password after email verification.
+- Usernames normalized to lowercase and constrained to 4–20 characters: English letters, numbers and underscores.
+- PostgreSQL unique constraints for usernames and email addresses.
+- Salted scrypt password hashes; plaintext passwords are never stored.
+- Single-use, 30-minute email verification codes and password-reset codes. Token hashes, not raw codes, are stored in PostgreSQL.
+- Transactional email delivery through the Cloudflare Email Sending API.
+- Seven-day signed Pars Call access tokens.
 - Android stores the access token encrypted with an AES-GCM key protected by Android Keystore.
+- Direct call invitations by unique username, with incoming/outgoing invitation polling.
+- Accept, decline, cancel, expiry and end-call API states.
+- Server checks that a user is an accepted participant before issuing a short-lived LiveKit room token.
 - WebRTC media transport through a LiveKit SFU.
-- Multi-participant room UI using LiveKit track subscriptions.
-- 1080p camera capture target, H.264 preference, 2.7 Mbps / 30 fps primary video ceiling, H360/H720 simulcast layers, adaptive stream and dynacast.
-- Short-lived room-scoped LiveKit access tokens minted only by the backend.
-- Microphone, camera, camera switching and leave-call controls.
-- GitHub Actions typechecks the API, compiles the Android debug APK and stores it as a 14-day workflow artifact.
+- 1080p capture target, H.264 preference, 2.7 Mbps / 30 fps primary video ceiling, H360/H720 simulcast layers, adaptive stream and dynacast.
+- GitHub Actions typechecks/tests the API, compiles the Android debug APK and stores it as a 14-day artifact.
 
 ## Authentication behavior
 
 - Register: username + email + password.
-- Login: username + password.
+- Login: username + password; login is blocked until the email is verified.
 - Usernames are case-insensitive. For example, `Benyamin` and `benyamin` resolve to the same username.
-- Username and email uniqueness are enforced by PostgreSQL constraints, not only by a client-side availability check.
 - Password length is 10–128 characters.
 - Password hashes use Node.js scrypt with an individual random salt.
+- Verification and password-reset codes expire after 30 minutes and are single-use.
 - Access tokens expire after seven days.
 - SMS is not used.
 
-Email verification and password-reset email delivery are **not implemented yet**. The email is currently stored as a unique account recovery/contact field; do not treat an unverified email as proof of ownership.
+## Call invitation behavior
 
-## Important status
+- A caller enters the recipient's unique Pars Call username.
+- The API creates a private call room and a 90-second invitation.
+- The recipient can accept or decline. The caller can cancel a pending invitation.
+- A LiveKit token is issued only after acceptance and only to one of the two invitation participants.
+- The Android app polls for incoming invitations while open. Background incoming-call notifications are not yet enabled; they require Firebase Cloud Messaging configuration and testing.
 
-This is **not a production-ready calling service**. Authentication code is implemented, but deployment configuration and end-to-end testing are still required. A successful debug build is not equivalent to a tested release.
+## Deployment requirements
 
-The current call-token endpoint authenticates the Pars Call account, but it does **not yet verify that the user is a member of, or has been invited to, the requested room**. Do not expose it as a production calling service until room membership and invitation authorization are enforced server-side.
+This source has not yet been deployed against production infrastructure. To enable email, configure a Cloudflare Email Sending domain and its DNS authentication records, then set the Cloudflare account ID, an account API token with Email Sending permission, and a verified sender address in the server environment.
 
-Physical-device testing, call invitations, incoming-call push notifications, call history, production LiveKit deployment, TURN/TLS and restricted-network tests remain incomplete.
+The API requires PostgreSQL, a publicly reachable LiveKit service with a secure `wss://` URL and server credentials, a strong JWT secret, and an HTTPS origin. These are server-side secrets and must never be embedded in the Android APK.
+
+## Remaining release work
+
+- Provision and deploy the API and PostgreSQL database.
+- Onboard and verify an email sending domain; perform real inbox verification and password-reset tests.
+- Deploy LiveKit with public TLS and TURN/TLS.
+- Configure Firebase Cloud Messaging and test incoming calls when the app is backgrounded or terminated.
+- Test registration, duplicate username races, recovery, invitation transitions, authorization and call behavior on at least two physical Android devices.
+- Add call history UI, privacy controls, abuse reporting/blocking and production monitoring.
+- Create a signed release build and complete privacy/security review.
+
+A successful CI debug build is not equivalent to a tested production release. The current WebRTC transport uses DTLS-SRTP; application-level E2EE is not enabled.
 
 ## Architecture
 
-    Pars Call Android app
+    Pars Call Android
       ├── HTTPS -> Pars Call API
-      │             ├── PostgreSQL user accounts
+      │             ├── PostgreSQL accounts, codes and call invitations
+      │             ├── Cloudflare Email Sending API
       │             └── Short-lived LiveKit room tokens
-      └── WebRTC (DTLS-SRTP) -> LiveKit SFU
-                                └── TURN / ICE connectivity
-
-The Android client does not contain database credentials, JWT signing secrets or LiveKit API secrets.
+      └── WebRTC (DTLS-SRTP) -> LiveKit SFU / TURN
 
 ## Repository layout
 
@@ -72,17 +88,8 @@ The app creates and logs into Pars Call accounts directly. It does not read a PA
 
 1. Provision a PostgreSQL database.
 2. Copy `server/.env.example` to `server/.env`.
-3. Set `DATABASE_URL` and, when required by the database provider, `DATABASE_SSL=true`.
-4. Set `PARS_CALL_JWT_SECRET` to a cryptographically random secret containing at least 32 bytes.
-5. Set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`.
-6. Run `npm install`, `npm run typecheck`, then `npm run dev`.
+3. Set `DATABASE_URL`, `PARS_CALL_JWT_SECRET`, and the LiveKit URL/key/secret.
+4. Onboard a sending domain with Cloudflare Email Sending; configure SPF/DKIM, then set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` and `EMAIL_FROM`.
+5. Run `npm install`, `npm run typecheck`, `npm test`, then `npm run dev`.
 
-The API creates the `users` table on startup. Keep `DATABASE_URL`, `PARS_CALL_JWT_SECRET` and all LiveKit secrets on the server only. Never copy them into the Android app or commit a real `.env` file.
-
-## Quality profile and security boundaries
-
-The Android publisher requests a 1920×1080 camera source, prefers H.264, publishes a primary layer with a 2.7 Mbps / 30 fps ceiling, and explicitly configures H360 and H720 simulcast layers in ascending resolution order. Adaptive stream and dynacast are enabled. These are configuration targets, not guarantees: camera hardware, thermal state, server capacity, packet loss, lighting, motion and receiver bandwidth all affect actual quality.
-
-The first milestone uses the SDK's default encrypted WebRTC transport (DTLS-SRTP). Application-level end-to-end encryption (E2EE) is not enabled. Do not describe calls as application-level E2EE.
-
-See `docs/QUALITY_PROFILE.md` and `docs/ROADMAP.md` before deployment or release.
+The API creates its tables and indexes on startup. Keep database credentials, JWT signing key, Cloudflare email API token and LiveKit API secret on the server only. Never commit a real `.env` file.

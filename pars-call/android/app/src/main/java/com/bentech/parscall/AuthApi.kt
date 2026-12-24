@@ -13,7 +13,7 @@ data class ParsCallAuthResponse(
 )
 
 object AuthApi {
-    suspend fun register(username: String, email: String, password: String): ParsCallAuthResponse =
+    suspend fun register(username: String, email: String, password: String) {
         post(
             "/api/auth/register",
             JSONObject()
@@ -21,16 +21,45 @@ object AuthApi {
                 .put("email", email)
                 .put("password", password),
         )
+    }
 
-    suspend fun login(username: String, password: String): ParsCallAuthResponse =
-        post(
+    suspend fun login(username: String, password: String): ParsCallAuthResponse {
+        val json = post(
             "/api/auth/login",
             JSONObject()
                 .put("username", username)
                 .put("password", password),
         )
+        val user = json.getJSONObject("user")
+        return ParsCallAuthResponse(
+            accessToken = json.getString("accessToken"),
+            username = user.getString("username"),
+        )
+    }
 
-    private suspend fun post(path: String, payload: JSONObject): ParsCallAuthResponse =
+    suspend fun verifyEmail(token: String) {
+        post("/api/auth/email/verify", JSONObject().put("token", token))
+    }
+
+    suspend fun resendVerification(username: String, password: String) {
+        post(
+            "/api/auth/email/resend-verification",
+            JSONObject().put("username", username).put("password", password),
+        )
+    }
+
+    suspend fun requestPasswordReset(email: String) {
+        post("/api/auth/password/forgot", JSONObject().put("email", email))
+    }
+
+    suspend fun resetPassword(token: String, newPassword: String) {
+        post(
+            "/api/auth/password/reset",
+            JSONObject().put("token", token).put("password", newPassword),
+        )
+    }
+
+    private suspend fun post(path: String, payload: JSONObject): JSONObject =
         withContext(Dispatchers.IO) {
             val baseUrl = BuildConfig.CALL_API_URL.trimEnd('/')
             require(!baseUrl.contains(".example")) {
@@ -57,15 +86,7 @@ object AuthApi {
                     val message = runCatching { JSONObject(body).optString("error") }.getOrNull()
                     throw IOException(message?.takeIf { it.isNotBlank() } ?: "Auth API returned HTTP $status")
                 }
-
-                val json = JSONObject(body)
-                val user = json.getJSONObject("user")
-                val accessToken = json.getString("accessToken")
-                val username = user.getString("username")
-                require(accessToken.isNotBlank() && username.isNotBlank()) {
-                    "پاسخ ورود از سرور معتبر نیست."
-                }
-                ParsCallAuthResponse(accessToken = accessToken, username = username)
+                JSONObject(body)
             } finally {
                 connection.disconnect()
             }

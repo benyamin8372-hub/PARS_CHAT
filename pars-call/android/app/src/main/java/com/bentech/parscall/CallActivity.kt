@@ -4,6 +4,8 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.OnBackPressedCallback
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,20 +41,40 @@ import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.VideoCodec
 import io.livekit.android.room.track.VideoPreset169
+import kotlinx.coroutines.launch
 
 private const val PARS_CALL_VIDEO_MAX_BITRATE = 2_700_000
 private const val PARS_CALL_VIDEO_MAX_FPS = 30
 
 class CallActivity : ComponentActivity() {
+    private var endingCall = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val serverUrl = intent.getStringExtra(EXTRA_SERVER_URL)
         val token = intent.getStringExtra(EXTRA_TOKEN)
         val roomName = intent.getStringExtra(EXTRA_ROOM_NAME)
-        if (serverUrl.isNullOrBlank() || token.isNullOrBlank() || roomName.isNullOrBlank()) {
+        val authToken = intent.getStringExtra(EXTRA_AUTH_TOKEN)
+        val invitationId = intent.getStringExtra(EXTRA_INVITATION_ID)
+        if (
+            serverUrl.isNullOrBlank() ||
+            token.isNullOrBlank() ||
+            roomName.isNullOrBlank() ||
+            authToken.isNullOrBlank() ||
+            invitationId.isNullOrBlank()
+        ) {
             finish()
             return
         }
+
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    closeCall(authToken, invitationId)
+                }
+            },
+        )
 
         setContent {
             MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) {
@@ -60,7 +82,7 @@ class CallActivity : ComponentActivity() {
                     serverUrl = serverUrl,
                     token = token,
                     roomName = roomName,
-                    onLeave = { finish() },
+                    onLeave = { closeCall(authToken, invitationId) },
                     onError = { message ->
                         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                     },
@@ -69,10 +91,21 @@ class CallActivity : ComponentActivity() {
         }
     }
 
+    private fun closeCall(authToken: String, invitationId: String) {
+        if (endingCall) return
+        endingCall = true
+        lifecycleScope.launch {
+            runCatching { CallApi.end(authToken, invitationId) }
+            finish()
+        }
+    }
+
     companion object {
         const val EXTRA_SERVER_URL = "pars_call.server_url"
         const val EXTRA_TOKEN = "pars_call.token"
         const val EXTRA_ROOM_NAME = "pars_call.room_name"
+        const val EXTRA_AUTH_TOKEN = "pars_call.auth_token"
+        const val EXTRA_INVITATION_ID = "pars_call.invitation_id"
     }
 }
 
@@ -106,11 +139,7 @@ private fun ActiveCallScreen(
                 ),
                 videoCodec = VideoCodec.H264.codecName,
                 simulcast = true,
-                // Simulcast layers are ordered from smallest to largest.
-                simulcastLayers = listOf(
-                    VideoPreset169.H360,
-                    VideoPreset169.H720,
-                ),
+                simulcastLayers = listOf(VideoPreset169.H360, VideoPreset169.H720),
             ),
         )
     }
@@ -163,9 +192,7 @@ private fun ActiveCallScreen(
 
                 if (trackReferences.isEmpty()) {
                     Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("در انتظار تصویر شرکت‌کنندگان…", color = Color(0xFF9BAAC5))
@@ -173,22 +200,16 @@ private fun ActiveCallScreen(
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 160.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(trackReferences) { reference ->
-                            ParticipantVideoTile(reference)
-                        }
+                        items(trackReferences) { reference -> ParticipantVideoTile(reference) }
                     }
                 }
 
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp, bottom = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -223,13 +244,9 @@ private fun ActiveCallScreen(
                     )
                     Button(
                         onClick = onLeave,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp),
+                        modifier = Modifier.weight(1f).height(50.dp),
                         shape = CircleShape,
-                    ) {
-                        Text("پایان تماس")
-                    }
+                    ) { Text("پایان تماس") }
                 }
             }
         }
@@ -239,30 +256,17 @@ private fun ActiveCallScreen(
 @Composable
 private fun ParticipantVideoTile(reference: TrackReference) {
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(210.dp),
+        modifier = Modifier.fillMaxWidth().height(210.dp),
         shape = MaterialTheme.shapes.large,
         color = Color(0xFF17243A),
     ) {
-        VideoTrackView(
-            trackReference = reference,
-            modifier = Modifier.fillMaxSize(),
-        )
+        VideoTrackView(trackReference = reference, modifier = Modifier.fillMaxSize())
     }
 }
 
 @Composable
-private fun ControlButton(
-    label: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Button(
-        onClick = onClick,
-        modifier = modifier.height(50.dp),
-        shape = CircleShape,
-    ) {
+private fun ControlButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(onClick = onClick, modifier = modifier.height(50.dp), shape = CircleShape) {
         Text(label, style = MaterialTheme.typography.labelMedium)
     }
 }
