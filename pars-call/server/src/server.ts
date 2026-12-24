@@ -12,7 +12,7 @@ import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import { jwtVerify, SignJWT } from "jose";
 import { Pool } from "pg";
-import { AccessToken } from "livekit-server-sdk";
+import { AccessToken, RoomServiceClient } from "livekit-server-sdk";
 import { z } from "zod";
 import {
   blockUserSchema,
@@ -58,11 +58,12 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("PORT must be a valid TCP port.");
 }
 
-const pool = new Pool({
+export const pool = new Pool({
   connectionString: databaseUrl,
   max: 10,
   ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: true } : undefined,
 });
+const roomService = new RoomServiceClient(livekitUrl, livekitApiKey, livekitApiSecret);
 
 class UnauthorizedError extends Error {}
 class EmailServiceUnavailable extends Error {}
@@ -73,6 +74,7 @@ type UserRow = {
   email: string;
   password_hash: string;
   email_verified_at?: string | null;
+  auth_version: number;
 };
 
 type AuthenticatedUser = {
@@ -90,7 +92,7 @@ type InvitationRow = {
   callee_username?: string;
 };
 
-const app = express();
+export const app = express();
 app.disable("x-powered-by");
 app.use(helmet());
 app.use(express.json({ limit: "16kb" }));
@@ -111,13 +113,14 @@ app.use(
   }),
 );
 
-const authRateLimit = rateLimit({
-  windowMs: 15 * 60_000,
-  limit: 8,
-  standardHeaders: "draft-8",
-  legacyHeaders: false,
-  message: { error: "Too many authentication attempts. Try again later." },
-});
+const authRateLimit = () =>
+  rateLimit({
+    windowMs: 15 * 60_000,
+    limit: 8,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    message: { error: "Too many authentication attempts. Try again later." },
+  });
 
 const tokenRateLimit = rateLimit({
   windowMs: 60_000,
@@ -250,8 +253,8 @@ async function sendPasswordResetEmail(email: string, token: string): Promise<voi
   await sendTransactionalEmail(email, "Reset your Pars Call password", textBody, htmlBody);
 }
 
-async function createAccessToken(user: Pick<UserRow, "id" | "username">): Promise<string> {
-  return new SignJWT({ username: user.username })
+async function createAccessToken(user: Pick<UserRow, "id" | "username" | "auth_version">): Promise<string> {
+  return new SignJWT({ username: user.username, av: user.auth_version })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(user.id)
     .setIssuer(authIssuer)
@@ -276,9 +279,18 @@ async function authenticate(req: Request): Promise<AuthenticatedUser> {
 
   if (
     typeof verified.payload.sub !== "string" ||
-    typeof verified.payload.username !== "string"
+    typeof verified.payload.username !== "string" ||
+    typeof verified.payload.av !== "number"
   ) {
     throw new UnauthorizedError("The Pars Call access token has invalid claims.");
+  }
+
+  const account = await pool.query<{ auth_version: number }>(
+    "SELECT auth_version FROM users WHERE id = $1 LIMIT 1",
+    [verified.payload.sub],
+  );
+  if (!account.rows[0] || account.rows[0].auth_version !== verified.payload.av) {
+    throw new UnauthorizedError("The Pars Call session has been revoked. Sign in again.");
   }
 
   return { userId: verified.payload.sub, username: verified.payload.username };
@@ -323,7 +335,7 @@ app.get("/health", (_req, res) => {
 
 app.post(
   "/api/auth/register",
-  authRateLimit,
+  authRateLimit(),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const parsed = registerSchema.safeParse(req.body);
@@ -342,7 +354,7 @@ app.post(
         `INSERT INTO users (id, username, email, password_hash)
          VALUES ($1, $2, $3, $4)
          ON CONFLICT DO NOTHING
-         RETURNING id, username, email, password_hash`,
+         RETURNING id, username, email, password_hash, auth_version`,
         [randomUUID(), username, email, passwordHash],
       );
 
@@ -395,7 +407,7 @@ app.post(
 
 app.post(
   "/api/auth/email/verify",
-  authRateLimit,
+  authRateLimit(),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const parsed = verifyEmailSchema.safeParse(req.body);
@@ -442,7 +454,7 @@ app.post(
 
 app.post(
   "/api/auth/email/resend-verification",
-  authRateLimit,
+  authRateLimit(),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const parsed = resendVerificationSchema.safeParse(req.body);
@@ -452,7 +464,7 @@ app.post(
       }
 
       const found = await pool.query<UserRow>(
-        "SELECT id, username, email, password_hash, email_verified_at FROM users WHERE username = $1 LIMIT 1",
+        "SELECT id, username, email, password_hash, email_verified_at, auth_version FROM users WHERE username = $1 LIMIT 1",
         [parsed.data.username],
       );
       const user = found.rows[0];
@@ -487,7 +499,7 @@ app.post(
 
 app.post(
   "/api/auth/password/forgot",
-  authRateLimit,
+  authRateLimit(),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const parsed = forgotPasswordSchema.safeParse(req.body);
@@ -528,7 +540,7 @@ app.post(
 
 app.post(
   "/api/auth/password/reset",
-  authRateLimit,
+  authRateLimit(),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const parsed = resetPasswordSchema.safeParse(req.body);
@@ -554,7 +566,7 @@ app.post(
           return;
         }
 
-        await client.query("UPDATE users SET password_hash = $1 WHERE id = $2", [newHash, token.user_id]);
+        await client.query("UPDATE users SET password_hash = $1, auth_version = auth_version + 1 WHERE id = $2", [newHash, token.user_id]);
         await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [token.user_id]);
         await client.query("COMMIT");
         res.status(200).json({ message: "Password updated. Sign in with your new password." });
@@ -572,7 +584,7 @@ app.post(
 
 app.post(
   "/api/auth/login",
-  authRateLimit,
+  authRateLimit(),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const parsed = loginSchema.safeParse(req.body);
@@ -1176,7 +1188,7 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: "Internal server error." });
 });
 
-async function initializeDatabase(): Promise<void> {
+export async function initializeDatabase(): Promise<void> {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id UUID PRIMARY KEY,
@@ -1184,11 +1196,13 @@ async function initializeDatabase(): Promise<void> {
       email VARCHAR(254) NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       email_verified_at TIMESTAMPTZ,
+      auth_version INTEGER NOT NULL DEFAULT 0,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       CONSTRAINT users_username_format CHECK (username ~ '^[a-z0-9_]{4,20}$')
     )
   `);
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ");
+  await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_version INTEGER NOT NULL DEFAULT 0");
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS email_verification_tokens (
@@ -1262,7 +1276,9 @@ async function start(): Promise<void> {
   });
 }
 
-start().catch((error: unknown) => {
-  console.error("Pars Call API failed to start:", error);
-  process.exitCode = 1;
-});
+if (process.env.NODE_ENV !== "test") {
+  start().catch((error: unknown) => {
+    console.error("Pars Call API failed to start:", error);
+    process.exitCode = 1;
+  });
+}
