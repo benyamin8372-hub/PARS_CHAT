@@ -426,7 +426,7 @@ app.post(
       );
 
       try {
-        if (!useFixedTestCode) if (!useFixedTestCode) await sendVerificationEmail(user.email, verificationToken);
+        if (!useFixedTestCode) await sendVerificationEmail(user.email, verificationToken);
       } catch (error) {
         console.warn("Pars Call verification email could not be delivered.");
         res.status(503).json({
