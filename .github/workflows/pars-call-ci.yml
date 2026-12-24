@@ -18,8 +18,34 @@ permissions:
 
 jobs:
   token-api:
-    name: API typecheck and unit tests
+    name: API typecheck and integration tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: pars_call_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pars_call_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/pars_call_test
+      DATABASE_SSL: "false"
+      PARS_CALL_JWT_SECRET: test-only-secret-that-is-long-enough-for-hs256
+      PARS_CALL_JWT_ISSUER: pars-call-test
+      LIVEKIT_URL: wss://test.livekit.invalid
+      LIVEKIT_API_KEY: test-api-key
+      LIVEKIT_API_SECRET: test-livekit-secret-long-enough-for-tests
+      CLOUDFLARE_ACCOUNT_ID: test-account
+      CLOUDFLARE_EMAIL_API_TOKEN: test-email-token
+      EMAIL_FROM: notifications@example.invalid
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

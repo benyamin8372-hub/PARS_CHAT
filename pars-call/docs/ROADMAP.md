@@ -47,7 +47,8 @@ Pars Call is a standalone product. Its account system and API are independent of
 - [ ] Onboard a Cloudflare Email Sending domain; configure SPF/DKIM and verify real inbox delivery
 - [ ] Deploy LiveKit with public TLS and TURN/TLS
 - [ ] Store production secrets in the hosting provider's secret manager
-- [ ] Automated API integration tests against a temporary PostgreSQL database
+- [x] PostgreSQL-backed API integration tests in GitHub Actions
+- [ ] Concurrency/load tests for simultaneous invitations and call acceptance
 - [ ] Install and verify on at least two physical Android devices
 - [ ] Network-quality telemetry and reconnect UX
 - [ ] Bluetooth, wired headset, speaker and earpiece validation

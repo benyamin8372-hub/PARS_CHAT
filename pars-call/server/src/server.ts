@@ -658,59 +658,67 @@ app.post(
     await pool.query(
       "UPDATE call_invitations SET status = 'expired' WHERE status = 'pending' AND expires_at <= NOW()",
     );
-    const existing = await pool.query<{ id: string }>(
-      "SELECT id FROM call_invitations WHERE caller_id = $1 AND callee_id = $2 AND status = 'pending' LIMIT 1",
-      [session.userId, recipient.id],
-    );
-    if (existing.rows[0]) {
-      res.status(409).json({ error: "You already have an outgoing invitation to this user." });
-      return;
-    }
-
-    const blockCheck = await pool.query<{ blocked: boolean }>(
-      `SELECT EXISTS(
-        SELECT 1 FROM user_blocks
-        WHERE (blocker_id = $1 AND blocked_id = $2)
-           OR (blocker_id = $2 AND blocked_id = $1)
-      ) AS blocked`,
-      [session.userId, recipient.id],
-    );
-    if (blockCheck.rows[0]?.blocked) {
-      res.status(403).json({ error: "This call cannot be started because one of the accounts has blocked the other." });
-      return;
-    }
-
-    const activeCall = await pool.query<{ id: string }>(
-      `SELECT id FROM call_invitations
-       WHERE status = 'accepted'
-         AND (caller_id IN ($1, $2) OR callee_id IN ($1, $2))
-       LIMIT 1`,
-      [session.userId, recipient.id],
-    );
-    if (activeCall.rows[0]) {
-      res.status(409).json({ error: "One of these users is already in a call." });
-      return;
-    }
-
     const invitationId = randomUUID();
     const roomName = "call_" + randomUUID().replaceAll("-", "");
-    let created: { rows: InvitationRow[] };
+    let invite: InvitationRow | undefined;
+    const client = await pool.connect();
     try {
-      created = await pool.query<InvitationRow>(
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+        [[session.userId, recipient.id]],
+      );
+      const blocked = await client.query<{ blocked: boolean }>(
+        `SELECT EXISTS(
+          SELECT 1 FROM user_blocks
+          WHERE (blocker_id = $1 AND blocked_id = $2)
+             OR (blocker_id = $2 AND blocked_id = $1)
+        ) AS blocked`,
+        [session.userId, recipient.id],
+      );
+      if (blocked.rows[0]?.blocked) {
+        await client.query("ROLLBACK");
+        res.status(403).json({ error: "This call cannot be started because one of the accounts has blocked the other." });
+        return;
+      }
+      const existing = await client.query<{ id: string }>(
+        `SELECT id FROM call_invitations
+         WHERE status = 'pending'
+           AND ((caller_id = $1 AND callee_id = $2) OR (caller_id = $2 AND callee_id = $1))
+         LIMIT 1`,
+        [session.userId, recipient.id],
+      );
+      if (existing.rows[0]) {
+        await client.query("ROLLBACK");
+        res.status(409).json({ error: "There is already a pending call invitation between these users." });
+        return;
+      }
+      const activeCall = await client.query<{ id: string }>(
+        `SELECT id FROM call_invitations
+         WHERE status = 'accepted'
+           AND (caller_id IN ($1, $2) OR callee_id IN ($1, $2))
+         LIMIT 1`,
+        [session.userId, recipient.id],
+      );
+      if (activeCall.rows[0]) {
+        await client.query("ROLLBACK");
+        res.status(409).json({ error: "One of these users is already in a call." });
+        return;
+      }
+      const created = await client.query<InvitationRow>(
         `INSERT INTO call_invitations (id, caller_id, callee_id, room_name, status, expires_at)
          VALUES ($1, $2, $3, $4, 'pending', NOW() + INTERVAL '90 seconds')
          RETURNING id, room_name, status, expires_at, created_at`,
         [invitationId, session.userId, recipient.id, roomName],
       );
+      invite = created.rows[0];
+      await client.query("COMMIT");
     } catch (error) {
-      if (isUniqueViolation(error)) {
-        res.status(409).json({ error: "You already have an outgoing invitation to this user." });
-        return;
-      }
+      await client.query("ROLLBACK").catch(() => undefined);
       throw error;
+    } finally {
+      client.release();
     }
-
-    const invite = created.rows[0];
     if (!invite) {
       res.status(500).json({ error: "The call invitation could not be created." });
       return;
@@ -823,24 +831,46 @@ app.post(
       res.status(404).json({ error: "Pars Call account not found." });
       return;
     }
-    await pool.query(
-      "INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-      [session.userId, user.id],
-    );
-    await pool.query(
-      `UPDATE call_invitations
-       SET status = CASE WHEN caller_id = $1 THEN 'cancelled' ELSE 'declined' END,
-           updated_at = NOW()
-       WHERE status = 'pending'
-         AND ((caller_id = $1 AND callee_id = $2) OR (caller_id = $2 AND callee_id = $1))`,
-      [session.userId, user.id],
-    );
-    await pool.query(
-      `UPDATE call_invitations SET status = 'ended', updated_at = NOW()
-       WHERE status = 'accepted'
-         AND ((caller_id = $1 AND callee_id = $2) OR (caller_id = $2 AND callee_id = $1))`,
-      [session.userId, user.id],
-    );
+    const client = await pool.connect();
+    let activeRooms: string[] = [];
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+        [[session.userId, user.id]],
+      );
+      await client.query(
+        "INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        [session.userId, user.id],
+      );
+      await client.query(
+        `UPDATE call_invitations
+         SET status = CASE WHEN caller_id = $1 THEN 'cancelled' ELSE 'declined' END, updated_at = NOW()
+         WHERE status = 'pending'
+           AND ((caller_id = $1 AND callee_id = $2) OR (caller_id = $2 AND callee_id = $1))`,
+        [session.userId, user.id],
+      );
+      const activeCalls = await client.query<{ room_name: string }>(
+        `SELECT room_name FROM call_invitations
+         WHERE status = 'accepted'
+           AND ((caller_id = $1 AND callee_id = $2) OR (caller_id = $2 AND callee_id = $1))`,
+        [session.userId, user.id],
+      );
+      activeRooms = activeCalls.rows.map((call) => call.room_name);
+      await client.query(
+        `UPDATE call_invitations SET status = 'ended', updated_at = NOW()
+         WHERE status = 'accepted'
+           AND ((caller_id = $1 AND callee_id = $2) OR (caller_id = $2 AND callee_id = $1))`,
+        [session.userId, user.id],
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+    await Promise.all(activeRooms.map((roomName) => roomService.deleteRoom(roomName).catch(() => undefined)));
     res.status(200).json({ blocked: true, username: user.username });
   }),
 );
@@ -937,26 +967,80 @@ app.post(
       res.status(400).json({ error: "Invalid invitation ID." });
       return;
     }
-    const result = await pool.query<InvitationRow>(
-      `UPDATE call_invitations AS ci
-       SET status = 'accepted', accepted_at = NOW(), updated_at = NOW()
-       WHERE ci.id = $1 AND ci.callee_id = $2
-         AND ci.status = 'pending' AND ci.expires_at > NOW()
-         AND NOT EXISTS (
-           SELECT 1 FROM user_blocks b
-           WHERE (b.blocker_id = ci.caller_id AND b.blocked_id = ci.callee_id)
-              OR (b.blocker_id = ci.callee_id AND b.blocked_id = ci.caller_id)
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM call_invitations active
-           WHERE active.status = 'accepted'
-             AND (active.caller_id IN (ci.caller_id, ci.callee_id)
-               OR active.callee_id IN (ci.caller_id, ci.callee_id))
-         )
-       RETURNING ci.id, ci.room_name, ci.status, ci.expires_at, ci.created_at`,
-      [id.data, session.userId],
-    );
-    const invite = result.rows[0];
+    const client = await pool.connect();
+    let invite: InvitationRow | undefined;
+    try {
+      await client.query("BEGIN");
+      const candidate = await client.query<{ caller_id: string; callee_id: string }>(
+        `SELECT caller_id, callee_id FROM call_invitations
+         WHERE id = $1 AND callee_id = $2 AND status = 'pending' AND expires_at > NOW()`,
+        [id.data, session.userId],
+      );
+      const call = candidate.rows[0];
+      if (!call) {
+        await client.query("ROLLBACK");
+        res.status(404).json({ error: "Invitation not found, expired or no longer available." });
+        return;
+      }
+      await client.query(
+        "SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+        [[call.caller_id, call.callee_id]],
+      );
+      const lockedInvitation = await client.query<{ id: string }>(
+        `SELECT id FROM call_invitations
+         WHERE id = $1 AND callee_id = $2 AND status = 'pending' AND expires_at > NOW()
+         FOR UPDATE`,
+        [id.data, session.userId],
+      );
+      if (!lockedInvitation.rows[0]) {
+        await client.query("ROLLBACK");
+        res.status(404).json({ error: "Invitation not found, expired or no longer available." });
+        return;
+      }
+      const blocked = await client.query<{ blocked: boolean }>(
+        `SELECT EXISTS(
+          SELECT 1 FROM user_blocks
+          WHERE (blocker_id = $1 AND blocked_id = $2)
+             OR (blocker_id = $2 AND blocked_id = $1)
+        ) AS blocked`,
+        [call.caller_id, call.callee_id],
+      );
+      const activeCall = await client.query<{ id: string }>(
+        `SELECT id FROM call_invitations
+         WHERE status = 'accepted'
+           AND (caller_id IN ($1, $2) OR callee_id IN ($1, $2))
+         LIMIT 1`,
+        [call.caller_id, call.callee_id],
+      );
+      if (blocked.rows[0]?.blocked || activeCall.rows[0]) {
+        await client.query(
+          "UPDATE call_invitations SET status = 'declined', updated_at = NOW() WHERE id = $1 AND status = 'pending'",
+          [id.data],
+        );
+        await client.query("COMMIT");
+        res.status(409).json({ error: "This call is no longer available." });
+        return;
+      }
+      const result = await client.query<InvitationRow>(
+        `UPDATE call_invitations
+         SET status = 'accepted', accepted_at = NOW(), updated_at = NOW()
+         WHERE id = $1 AND callee_id = $2 AND status = 'pending' AND expires_at > NOW()
+         RETURNING id, room_name, status, expires_at, created_at`,
+        [id.data, session.userId],
+      );
+      invite = result.rows[0];
+      if (!invite) {
+        await client.query("ROLLBACK");
+        res.status(404).json({ error: "Invitation not found, expired or no longer available." });
+        return;
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
     if (!invite) {
       res.status(404).json({ error: "Invitation not found, expired or no longer available." });
       return;
@@ -1020,16 +1104,18 @@ app.post(
       res.status(400).json({ error: "Invalid invitation ID." });
       return;
     }
-    const result = await pool.query<{ id: string }>(
+    const result = await pool.query<{ id: string; room_name: string }>(
       `UPDATE call_invitations SET status = 'ended', updated_at = NOW()
        WHERE id = $1 AND status = 'accepted' AND (caller_id = $2 OR callee_id = $2)
-       RETURNING id`,
+       RETURNING id, room_name`,
       [id.data, session.userId],
     );
-    if (!result.rows[0]) {
+    const call = result.rows[0];
+    if (!call) {
       res.status(404).json({ error: "Active call invitation not found." });
       return;
     }
+    await roomService.deleteRoom(call.room_name).catch(() => undefined);
     res.status(200).json({ status: "ended" });
   }),
 );

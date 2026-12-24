@@ -20,7 +20,7 @@ Pars Call is a **standalone Android audio/video calling app**. It has its own us
 - Server checks that a user is an accepted participant before issuing a short-lived LiveKit room token.
 - WebRTC media transport through a LiveKit SFU.
 - 1080p capture target, H.264 preference, 2.7 Mbps / 30 fps primary video ceiling, H360/H720 simulcast layers, adaptive stream and dynacast.
-- GitHub Actions typechecks/tests the API, compiles the Android debug APK and stores it as a 14-day artifact.
+- GitHub Actions typechecks the API, runs validation and PostgreSQL-backed end-to-end tests, compiles the Android debug APK and stores it as a 14-day artifact.
 
 ## Authentication behavior
 
@@ -53,7 +53,7 @@ The API requires PostgreSQL, a publicly reachable LiveKit service with a secure 
 - Onboard and verify an email sending domain; perform real inbox verification and password-reset tests.
 - Deploy LiveKit with public TLS and TURN/TLS.
 - Configure Firebase Cloud Messaging and test incoming calls when the app is backgrounded or terminated.
-- Test registration, duplicate username races, recovery, invitation transitions, authorization and call behavior on at least two physical Android devices.
+- Test concurrent registration/invitation races and recovery edge cases; verify the calling lifecycle on at least two physical Android devices.
 - Add a moderator dashboard and an operational review process for submitted reports; add production monitoring.
 - Create a signed release build and complete privacy/security review.
 
