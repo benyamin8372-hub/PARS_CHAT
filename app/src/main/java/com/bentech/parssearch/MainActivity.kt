@@ -489,13 +489,31 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                                         RemoteResultCard(
                                             result = remote,
                                             onOpen = {
-                                                runCatching {
-                                                    context.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, Uri.parse(remote.url))
-                                                    )
-                                                }.onFailure {
+                                                if (remote.external) {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(Intent.ACTION_VIEW, Uri.parse(remote.url))
+                                                        )
+                                                    }.onFailure {
+                                                        scope.launch {
+                                                            snackbar.showSnackbar("بازکردن پیوند ناموفق بود.")
+                                                        }
+                                                    }
+                                                } else {
                                                     scope.launch {
-                                                        snackbar.showSnackbar("بازکردن پیوند ناموفق بود.")
+                                                        remoteLoading = true
+                                                        val outcome = runCatching {
+                                                            withContext(Dispatchers.IO) {
+                                                                RemoteSearchClient.fetchDocument(remote.url)
+                                                            }
+                                                        }
+                                                        remoteLoading = false
+                                                        outcome.onSuccess { selectedRemote = it }
+                                                            .onFailure {
+                                                                snackbar.showSnackbar(
+                                                                    it.message ?: "بازکردن مطلب شبکه ناموفق بود."
+                                                                )
+                                                            }
                                                     }
                                                 }
                                             }
