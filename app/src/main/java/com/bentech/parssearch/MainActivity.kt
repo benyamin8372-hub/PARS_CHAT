@@ -49,6 +49,7 @@ import java.io.InputStream
 import java.nio.charset.StandardCharsets
 
 private const val DEFAULT_WEB_TEMPLATE = "https://www.google.com/search?q={query}"
+private const val DEFAULT_CLOUD_SEARCH_TEMPLATE = "https://pars-search-gateway.benyamin8372.workers.dev/search?q={query}"
 private const val PREFS_NAME = "pars_search_settings"
 private const val MAX_TEXT_IMPORT_BYTES = 1_500_000
 
@@ -119,7 +120,7 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
     var nodeTemplate by remember {
         mutableStateOf(
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString("node_template", "") ?: ""
+                .getString("node_template", DEFAULT_CLOUD_SEARCH_TEMPLATE) ?: DEFAULT_CLOUD_SEARCH_TEMPLATE
         )
     }
     var nodeTemplateDraft by remember { mutableStateOf(nodeTemplate) }
@@ -380,7 +381,7 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                                                     }
                                                 }.onFailure {
                                                     snackbar.showSnackbar(
-                                                        it.message ?: "ارتباط با موتور شبکه ناموفق بود."
+                                                        it.message ?: "ارتباط با موتور جست‌وجوی آنلاین ناموفق بود."
                                                     )
                                                 }
                                             }
@@ -579,7 +580,7 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
     if (showNodeSettings) {
         AlertDialog(
             onDismissRequest = { showNodeSettings = false },
-            title = { Text("تنظیم موتور جست‌وجوی PARS") },
+            title = { Text("تنظیم جست‌وجوی آنلاین PARS") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("نشانی درگاه ابری PARS باید مسیر /search و پارامتر q را با {query} دریافت کند.")
@@ -588,7 +589,7 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                         onValueChange = { nodeTemplateDraft = it },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 2,
-                        label = { Text("نشانی درگاه ابری") },
+                        label = { Text("درگاه جست‌وجوی ابری PARS") },
                         placeholder = { Text("https://YOUR-WORKER.workers.dev/search?q={query}") }
                     )
                     Text(
@@ -610,7 +611,7 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
                         showNodeSettings = false
                     }.onFailure {
                         scope.launch {
-                            snackbar.showSnackbar(it.message ?: "نشانی سرور معتبر نیست.")
+                            snackbar.showSnackbar(it.message ?: "نشانی درگاه جست‌وجو معتبر نیست.")
                         }
                     }
                 }) { Text("ذخیره") }
