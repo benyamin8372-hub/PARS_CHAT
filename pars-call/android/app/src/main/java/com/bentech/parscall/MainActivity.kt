@@ -436,11 +436,17 @@ private fun HomeScreen(
         while (true) {
             try {
                 incomingInvitations = CallApi.incoming(authToken)
-                blockedUsers = CallApi.blockedUsers(authToken)
             } catch (_: Exception) {
                 // A transient poll failure should not close the signed-in screen.
             }
             delay(4_000)
+        }
+    }
+
+    LaunchedEffect(authToken) {
+        while (true) {
+            runCatching { blockedUsers = CallApi.blockedUsers(authToken) }
+            delay(30_000)
         }
     }
 
