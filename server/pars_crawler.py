@@ -201,7 +201,7 @@ class ControlledCrawler:
             return None
         return normalized
 
-    def _request(self, url: str, max_bytes: int) -> tuple[bytes, str] | None:
+    def _request(self, url: str, max_bytes: int, allowed_types: set[str] = ALLOWED_TYPES) -> tuple[bytes, str] | None:
         now = time.monotonic()
         wait = self.delay - (now - self.last_request)
         if wait > 0:
@@ -217,7 +217,7 @@ class ControlledCrawler:
             if normalize_url(final_url) != url:
                 return None
             content_type = response.headers.get_content_type().lower()
-            if content_type not in ALLOWED_TYPES:
+            if content_type not in allowed_types:
                 return None
             raw = response.read(max_bytes + 1)
             if len(raw) > max_bytes:
@@ -234,7 +234,7 @@ class ControlledCrawler:
             robots_url = origin + "/robots.txt"
             parser = urllib.robotparser.RobotFileParser()
             parser.set_url(robots_url)
-            fetched = self._request(robots_url, 128_000)
+            fetched = self._request(robots_url, 128_000, ALLOWED_TYPES | {"text/plain"})
             if fetched is None:
                 # Fail closed when robots.txt cannot be retrieved.
                 return False
