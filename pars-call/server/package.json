@@ -20,7 +20,8 @@
     "livekit-server-sdk": "2.21.0",
     "pg": "8.16.3",
     "zod": "4.1.12",
-    "supertest": "7.1.4"
+    "supertest": "7.1.4",
+    "nodemailer": "^7.0.10"
   },
   "devDependencies": {
     "@types/cors": "2.8.19",
@@ -29,6 +30,7 @@
     "@types/pg": "8.15.6",
     "tsx": "4.20.6",
     "typescript": "5.9.3",
-    "@types/supertest": "6.0.3"
+    "@types/supertest": "6.0.3",
+    "@types/nodemailer": "^7.0.4"
   }
 }
