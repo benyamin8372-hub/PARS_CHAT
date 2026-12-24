@@ -530,6 +530,35 @@ private fun ParsSearchApp(repository: SearchRepository, connected: Boolean) {
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (query.isBlank()) {
+                                        scope.launch { snackbar.showSnackbar("ابتدا عبارت جست‌وجو را وارد کن.") }
+                                    } else {
+                                        val target = webTemplate.replace("{query}", Uri.encode(query))
+                                        try {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+                                        } catch (_: ActivityNotFoundException) {
+                                            scope.launch { snackbar.showSnackbar("مرورگری برای بازکردن جست‌وجو پیدا نشد.") }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(13.dp)
+                            ) { Text("بازکردن در مرورگر") }
+                            TextButton(
+                                onClick = {
+                                    templateDraft = webTemplate
+                                    showWebSettings = true
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("تنظیم موتور وب") }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
