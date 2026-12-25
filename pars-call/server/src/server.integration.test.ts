@@ -72,6 +72,13 @@ after(async () => {
   await pool.end();
 });
 
+test("health endpoint verifies database readiness", async () => {
+  const health = await api.get("/health");
+  assert.equal(health.status, 200, health.text);
+  assert.equal(health.body.ok, true);
+  assert.equal(health.body.database, "ok");
+});
+
 test("registration, verification, password recovery, call permissions and safety controls work end-to-end", async () => {
   const alicePassword = "alice-secure-passphrase";
   const bobPassword = "bob-secure-passphrase";
@@ -107,6 +114,11 @@ test("registration, verification, password recovery, call permissions and safety
   const aliceToken = aliceLogin.body.accessToken as string;
 
   const bobToken = await registerAndVerify("Bob_2026", "bob@example.com", bobPassword);
+  const carolToken = await registerAndVerify(
+    "Carol_2026",
+    "carol@example.com",
+    "carol-secure-passphrase",
+  );
 
   const invitation = await api
     .post("/api/calls/invitations")
@@ -147,6 +159,19 @@ test("registration, verification, password recovery, call permissions and safety
   const accept = acceptResults.find((result) => result.status === 200);
   assert.ok(accept);
   assert.equal(accept.body.roomName, roomName);
+
+  const heartbeat = await api
+    .post(`/api/calls/invitations/${invitationId}/heartbeat`)
+    .set("Authorization", `Bearer ${aliceToken}`)
+    .send({});
+  assert.equal(heartbeat.status, 200, heartbeat.text);
+  assert.equal(heartbeat.body.active, true);
+
+  const outsiderHeartbeat = await api
+    .post(`/api/calls/invitations/${invitationId}/heartbeat`)
+    .set("Authorization", `Bearer ${carolToken}`)
+    .send({});
+  assert.equal(outsiderHeartbeat.status, 404);
 
   const aliceRoomToken = await api
     .post("/api/calls/token")
