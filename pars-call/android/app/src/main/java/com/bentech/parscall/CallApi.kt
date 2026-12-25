@@ -118,6 +118,16 @@ object CallApi {
         request("POST", "/api/calls/invitations/$invitationId/end", authToken, JSONObject())
     }
 
+    suspend fun heartbeat(authToken: String, invitationId: String) {
+        request(
+            "POST",
+            "/api/calls/invitations/$invitationId/heartbeat",
+            authToken,
+            JSONObject(),
+            timeoutMs = 10_000,
+        )
+    }
+
     private fun parseInvitations(array: JSONArray?, isIncoming: Boolean): List<CallInvitation> {
         if (array == null) return emptyList()
         return buildList {
@@ -144,6 +154,7 @@ object CallApi {
         path: String,
         authToken: String,
         payload: JSONObject? = null,
+        timeoutMs: Int = 90_000,
     ): JSONObject = withContext(Dispatchers.IO) {
         val baseUrl = BuildConfig.CALL_API_URL.trimEnd('/')
         require(!baseUrl.contains(".example")) {
@@ -153,8 +164,8 @@ object CallApi {
 
         val connection = (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = 20_000
-            readTimeout = 90_000
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
             setRequestProperty("Authorization", "Bearer $authToken")
             if (payload != null) {
                 doOutput = true
