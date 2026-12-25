@@ -1,6 +1,7 @@
 package com.bentech.parscall
 
 import android.os.Bundle
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -104,6 +105,7 @@ class CallActivity : ComponentActivity() {
                     roomName = roomName,
                     onLeave = { closeCall(authToken, invitationId) },
                     onError = { message ->
+                        Log.e("ParsCall", "LiveKit call error: $message")
                         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                     },
                 )
@@ -140,6 +142,7 @@ private fun ActiveCallScreen(
 ) {
     var microphoneEnabled by rememberSaveable { mutableStateOf(true) }
     var cameraEnabled by rememberSaveable { mutableStateOf(true) }
+    var connectionError by remember { mutableStateOf<String?>(null) }
     var cameraPosition by remember { mutableStateOf(io.livekit.android.room.track.CameraPosition.FRONT) }
 
     val roomOptions = remember {
@@ -177,7 +180,9 @@ private fun ActiveCallScreen(
             connect = true,
             roomOptions = roomOptions,
             onError = { _, exception ->
-                onError(exception?.message ?: "خطا در اتصال به اتاق تماس")
+                val message = exception?.message ?: "خطا در اتصال به اتاق تماس"
+                connectionError = message
+                onError(message)
             },
         ) { room ->
             LaunchedEffect(microphoneEnabled) {
@@ -198,6 +203,11 @@ private fun ActiveCallScreen(
                 Color(0xFF72D7CF)
             } else {
                 Color(0xFFFFC266)
+            }
+
+            LaunchedEffect(connectionState) {
+                Log.i("ParsCall", "LiveKit connection state: ${connectionState.name}")
+                if (connectionState.name.equals("CONNECTED", true)) connectionError = null
             }
 
             val trackReferences by rememberTracks(
@@ -221,8 +231,16 @@ private fun ActiveCallScreen(
                     text = connectionLabel,
                     color = connectionColor,
                     style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
+                    modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
                 )
+                connectionError?.let { message ->
+                    Text(
+                        text = "خطای اتصال: $message",
+                        color = Color(0xFFFF9A9A),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
+                }
 
                 if (trackReferences.isEmpty()) {
                     Box(
