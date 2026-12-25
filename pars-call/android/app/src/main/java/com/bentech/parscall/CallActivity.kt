@@ -79,13 +79,12 @@ class CallActivity : ComponentActivity() {
                 invitationId = invitationId,
             )
         } catch (exception: Exception) {
+            Log.e("ParsCall", "Foreground call service could not start; keeping the call screen open", exception)
             Toast.makeText(
                 this,
-                exception.message ?: "سرویس تماس در پس‌زمینه شروع نشد.",
+                "سرویس پس‌زمینه شروع نشد؛ صفحه تماس باز می‌ماند. ${exception.message ?: ""}",
                 Toast.LENGTH_LONG,
             ).show()
-            finish()
-            return
         }
 
         onBackPressedDispatcher.addCallback(
