@@ -153,8 +153,8 @@ object CallApi {
 
         val connection = (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = 12_000
-            readTimeout = 12_000
+            connectTimeout = 20_000
+            readTimeout = 90_000
             setRequestProperty("Authorization", "Bearer $authToken")
             if (payload != null) {
                 doOutput = true
