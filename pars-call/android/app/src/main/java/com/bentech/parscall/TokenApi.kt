@@ -28,8 +28,8 @@ object TokenApi {
 
         val connection = (URL("$baseUrl/api/calls/token").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 12_000
-            readTimeout = 12_000
+            connectTimeout = 20_000
+            readTimeout = 90_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Authorization", "Bearer $authToken")
