@@ -68,8 +68,8 @@ object AuthApi {
 
             val connection = (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 12_000
-                readTimeout = 12_000
+                connectTimeout = 20_000
+                readTimeout = 90_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
             }
