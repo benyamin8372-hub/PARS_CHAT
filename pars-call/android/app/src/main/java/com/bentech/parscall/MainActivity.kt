@@ -399,14 +399,22 @@ private fun HomeScreen(
     ) { result ->
         val granted = result.values.all { it }
         if (!granted) {
+            val rejectedAction = pendingAction
+            val rejectedIncoming = selectedIncoming.takeIf { rejectedAction == "incoming" }
+            val rejectedAcceptedOutgoing = outgoingInvitation.takeIf { rejectedAction == "outgoingAccepted" }
             error = "برای تماس، دسترسی میکروفون و دوربین لازم است."
-            val rejectedOutgoing = outgoingInvitation.takeIf { pendingAction == "outgoingAccepted" }
             pendingAction = "none"
             selectedIncoming = null
             outgoingInvitation = null
-            if (rejectedOutgoing != null) {
+            if (rejectedIncoming != null || rejectedAcceptedOutgoing != null) {
                 scope.launch {
-                    runCatching { CallApi.end(authToken, rejectedOutgoing.id) }
+                    if (rejectedIncoming != null) {
+                        runCatching { CallApi.decline(authToken, rejectedIncoming.id) }
+                        incomingInvitations = incomingInvitations.filterNot { it.id == rejectedIncoming.id }
+                    }
+                    if (rejectedAcceptedOutgoing != null) {
+                        runCatching { CallApi.end(authToken, rejectedAcceptedOutgoing.id) }
+                    }
                 }
             }
             return@rememberLauncherForActivityResult
@@ -415,31 +423,45 @@ private fun HomeScreen(
         scope.launch {
             busy = true
             error = null
+            val actionBeingHandled = pendingAction
+            var acceptedInvitationId: String? = null
             try {
-                when (pendingAction) {
+                when (actionBeingHandled) {
                     "incoming" -> {
                         val invite = selectedIncoming ?: return@launch
                         val roomName = CallApi.accept(authToken, invite.id)
+                        acceptedInvitationId = invite.id
                         val tokenResponse = TokenApi.requestToken(
                             roomName = roomName,
                             displayName = displayName.trim().ifBlank { "کاربر" },
                             authToken = authToken,
                         )
+                        incomingInvitations = incomingInvitations.filterNot { it.id == invite.id }
                         onCallReady(tokenResponse, roomName, invite.id)
                     }
                     "outgoingAccepted" -> {
                         val invite = outgoingInvitation ?: return@launch
+                        acceptedInvitationId = invite.id
                         val tokenResponse = TokenApi.requestToken(
                             roomName = invite.roomName,
                             displayName = displayName.trim().ifBlank { "کاربر" },
                             authToken = authToken,
                         )
-                        onCallReady(tokenResponse, invite.roomName, invite.id)
                         outgoingInvitation = null
                         notice = null
+                        onCallReady(tokenResponse, invite.roomName, invite.id)
                     }
                 }
             } catch (exception: Exception) {
+                acceptedInvitationId?.let { id ->
+                    runCatching { CallApi.end(authToken, id) }
+                }
+                when (actionBeingHandled) {
+                    "incoming" -> selectedIncoming?.let { invite ->
+                        incomingInvitations = incomingInvitations.filterNot { it.id == invite.id }
+                    }
+                    "outgoingAccepted" -> outgoingInvitation = null
+                }
                 error = exception.message ?: "عملیات تماس انجام نشد."
             } finally {
                 pendingAction = "none"
@@ -645,9 +667,16 @@ private fun HomeScreen(
                     onClick = {
                         val active = outgoingInvitation ?: return@TextButton
                         scope.launch {
-                            runCatching { CallApi.cancel(authToken, active.id) }
+                            val latest = runCatching {
+                                CallApi.outgoing(authToken).firstOrNull { it.id == active.id }
+                            }.getOrNull()
+                            val result = if (latest?.status == "accepted") {
+                                runCatching { CallApi.end(authToken, active.id) }
+                            } else {
+                                runCatching { CallApi.cancel(authToken, active.id) }
+                            }
                             outgoingInvitation = null
-                            notice = "درخواست تماس لغو شد."
+                            notice = if (result.isSuccess) "درخواست تماس لغو شد." else "بستن تماس ناموفق بود؛ دوباره تلاش کن."
                         }
                     },
                     enabled = !busy,
