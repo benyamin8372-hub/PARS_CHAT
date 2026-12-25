@@ -43,7 +43,9 @@ import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.VideoCodec
 import io.livekit.android.room.track.VideoPreset169
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 private const val PARS_CALL_VIDEO_MAX_BITRATE = 2_700_000
 private const val PARS_CALL_VIDEO_MAX_FPS = 30
@@ -87,6 +89,17 @@ class CallActivity : ComponentActivity() {
             ).show()
         }
 
+        lifecycleScope.launch {
+            while (true) {
+                delay(30_000)
+                if (isFinishing || isDestroyed) break
+                runCatching { CallApi.heartbeat(authToken, invitationId) }
+                    .onFailure { error ->
+                        Log.w("ParsCall", "Call heartbeat failed; the lease may expire if connectivity stays unavailable.", error)
+                    }
+            }
+        }
+
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -115,10 +128,16 @@ class CallActivity : ComponentActivity() {
     private fun closeCall(authToken: String, invitationId: String) {
         if (endingCall) return
         endingCall = true
-        CallForegroundService.stop(this)
+        runCatching { CallForegroundService.stop(this) }
+            .onFailure { Log.w("ParsCall", "Could not stop the call notification service.", it) }
         lifecycleScope.launch {
-            runCatching { CallApi.end(authToken, invitationId) }
-            finish()
+            try {
+                withTimeout(5_000) { CallApi.end(authToken, invitationId) }
+            } catch (exception: Exception) {
+                Log.w("ParsCall", "Server end-call request did not complete; stale-call cleanup will recover it.", exception)
+            } finally {
+                finish()
+            }
         }
     }
 
