@@ -370,8 +370,30 @@ function requireAuth(
   };
 }
 
-app.get("/health", (_req, res) => {
-  res.status(200).json({ ok: true, service: "pars-call-api" });
+async function expireStaleCalls(): Promise<void> {
+  const stale = await pool.query<{ room_name: string }>(
+    `UPDATE call_invitations
+     SET status = 'ended', updated_at = NOW()
+     WHERE status = 'accepted'
+       AND last_activity_at < NOW() - INTERVAL '3 minutes'
+     RETURNING room_name`,
+  );
+  await Promise.all(
+    stale.rows.map(({ room_name }) =>
+      roomService.deleteRoom(room_name).catch((error: unknown) => {
+        console.warn("Could not remove a stale Pars Call media room:", error);
+      }),
+    ),
+  );
+}
+
+app.get("/health", async (_req, res) => {
+  try {
+    await pool.query("SELECT 1");
+    res.status(200).json({ ok: true, service: "pars-call-api", database: "ok" });
+  } catch {
+    res.status(503).json({ ok: false, service: "pars-call-api", database: "unavailable" });
+  }
 });
 
 app.post(
@@ -1080,7 +1102,7 @@ app.post(
       }
       const result = await client.query<InvitationRow>(
         `UPDATE call_invitations
-         SET status = 'accepted', accepted_at = NOW(), updated_at = NOW()
+         SET status = 'accepted', accepted_at = NOW(), last_activity_at = NOW(), updated_at = NOW()
          WHERE id = $1 AND callee_id = $2 AND status = 'pending' AND expires_at > NOW()
          RETURNING id, room_name, status, expires_at, created_at`,
         [id.data, session.userId],
@@ -1178,6 +1200,31 @@ app.post(
 );
 
 app.post(
+  "/api/calls/invitations/:id/heartbeat",
+  callRateLimit,
+  requireAuth(async (req, res, session) => {
+    const id = invitationIdSchema.safeParse(req.params.id);
+    if (!id.success) {
+      res.status(400).json({ error: "Invalid invitation ID." });
+      return;
+    }
+    const result = await pool.query<{ id: string }>(
+      `UPDATE call_invitations
+       SET last_activity_at = NOW(), updated_at = NOW()
+       WHERE id = $1 AND status = 'accepted'
+         AND (caller_id = $2 OR callee_id = $2)
+       RETURNING id`,
+      [id.data, session.userId],
+    );
+    if (!result.rows[0]) {
+      res.status(404).json({ error: "Active call invitation not found." });
+      return;
+    }
+    res.status(200).json({ active: true });
+  }),
+);
+
+app.post(
   "/api/calls/token",
   tokenRateLimit,
   requireAuth(async (req, res, session) => {
@@ -1189,10 +1236,11 @@ app.post(
 
     const { roomName, displayName } = parsed.data;
     const membership = await pool.query<{ id: string }>(
-      `SELECT id FROM call_invitations
+      `UPDATE call_invitations
+       SET last_activity_at = NOW(), updated_at = NOW()
        WHERE room_name = $1 AND status = 'accepted'
          AND (caller_id = $2 OR callee_id = $2)
-       LIMIT 1`,
+       RETURNING id`,
       [roomName, session.userId],
     );
     if (!membership.rows[0]) {
@@ -1277,12 +1325,15 @@ export async function initializeDatabase(): Promise<void> {
         CHECK (status IN ('pending', 'accepted', 'declined', 'cancelled', 'expired', 'ended')),
       expires_at TIMESTAMPTZ NOT NULL,
       accepted_at TIMESTAMPTZ,
+      last_activity_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       CHECK (caller_id <> callee_id)
     )
   `);
+  await pool.query("ALTER TABLE call_invitations ADD COLUMN IF NOT EXISTS last_activity_at TIMESTAMPTZ NOT NULL DEFAULT NOW()");
   await pool.query("CREATE INDEX IF NOT EXISTS call_invitations_callee_status_idx ON call_invitations (callee_id, status, created_at DESC)");
+  await pool.query("CREATE INDEX IF NOT EXISTS call_invitations_active_lease_idx ON call_invitations (last_activity_at) WHERE status = 'accepted'");
   await pool.query("CREATE INDEX IF NOT EXISTS call_invitations_caller_created_idx ON call_invitations (caller_id, created_at DESC)");
   await pool.query(`
     CREATE UNIQUE INDEX IF NOT EXISTS call_invitations_pending_pair_uniq
@@ -1316,9 +1367,31 @@ export async function initializeDatabase(): Promise<void> {
 
 async function start(): Promise<void> {
   await initializeDatabase();
-  app.listen(port, "0.0.0.0", () => {
+  await expireStaleCalls();
+
+  const httpServer = app.listen(port, "0.0.0.0", () => {
     console.log(`Pars Call API listening on :${port}`);
   });
+
+  const cleanupTimer = setInterval(() => {
+    void expireStaleCalls().catch((error: unknown) => {
+      console.error("Pars Call stale-call cleanup failed:", error);
+    });
+  }, 60_000);
+  cleanupTimer.unref();
+
+  const shutdown = (signal: string) => {
+    console.info(`Pars Call API received ${signal}; shutting down gracefully.`);
+    clearInterval(cleanupTimer);
+    httpServer.close(() => {
+      void pool.end().catch((error: unknown) => {
+        console.error("Pars Call database pool shutdown failed:", error);
+        process.exitCode = 1;
+      });
+    });
+  };
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
 }
 
 if (process.env.NODE_ENV !== "test") {
