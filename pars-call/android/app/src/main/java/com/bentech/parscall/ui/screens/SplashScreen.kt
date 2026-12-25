@@ -26,7 +26,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.tooling.preview.Preview
 import com.bentech.parscall.ui.components.RingPulse
 import com.bentech.parscall.ui.theme.ParsCallColors
@@ -112,12 +114,12 @@ fun SplashScreen(
                     Text("PC", color = Color.White, style = ParsCallTypography.headlineMed)
                 }
             }
-            Spacer(Modifier.height(ParsCallColorsSpacing))
+            Spacer(Modifier.height(24.dp))
             Text(
                 text = "Pars Call",
                 style = TextStyle(
                     fontFamily = ParsCallTypography.latinFamily,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 34.sp,
                     brush = Brush.linearGradient(
                         listOf(ParsCallColors.textPrimary, ParsCallColors.purple2),
@@ -133,8 +135,6 @@ fun SplashScreen(
         }
     }
 }
-
-private val ParsCallColorsSpacing = 24.dp
 
 @Preview(showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
