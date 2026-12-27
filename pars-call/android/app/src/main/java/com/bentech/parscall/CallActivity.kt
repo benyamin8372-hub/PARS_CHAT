@@ -45,6 +45,8 @@ import io.livekit.android.room.track.VideoCodec
 import io.livekit.android.room.track.VideoPreset169
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.bentech.parscall.ui.theme.ParsCallColors
+import com.bentech.parscall.ui.theme.ParsCallTheme
 import kotlinx.coroutines.withTimeout
 
 private const val PARS_CALL_VIDEO_MAX_BITRATE = 2_700_000
@@ -110,7 +112,7 @@ class CallActivity : ComponentActivity() {
         )
 
         setContent {
-            MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) {
+            ParsCallTheme {
                 ActiveCallScreen(
                     serverUrl = serverUrl,
                     token = token,
@@ -188,7 +190,7 @@ private fun ActiveCallScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFF080D18),
+        color = ParsCallColors.bgBase,
     ) {
         RoomScope(
             url = serverUrl,
@@ -218,9 +220,9 @@ private fun ActiveCallScreen(
                 else -> "اتصال برقرار نشده است"
             }
             val connectionColor = if (connectionState.name.equals("CONNECTED", true)) {
-                Color(0xFF72D7CF)
+                ParsCallColors.success
             } else {
-                Color(0xFFFFC266)
+                ParsCallColors.warning
             }
 
             LaunchedEffect(connectionState) {
@@ -237,12 +239,12 @@ private fun ActiveCallScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF080D18))
+                    .background(ParsCallColors.bgBase)
                     .padding(14.dp),
             ) {
                 Text(
                     text = "PARS CALL  •  $roomName",
-                    color = Color(0xFFEAF1FF),
+                    color = ParsCallColors.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
@@ -254,7 +256,7 @@ private fun ActiveCallScreen(
                 connectionError?.let { message ->
                     Text(
                         text = "خطای اتصال: $message",
-                        color = Color(0xFFFF9A9A),
+                        color = ParsCallColors.danger,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(bottom = 10.dp),
                     )
@@ -265,7 +267,7 @@ private fun ActiveCallScreen(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("در انتظار تصویر شرکت‌کنندگان…", color = Color(0xFF9BAAC5))
+                        Text("در انتظار تصویر شرکت‌کنندگان…", color = ParsCallColors.textSecondary)
                     }
                 } else {
                     LazyVerticalGrid(
@@ -332,7 +334,7 @@ private fun ParticipantVideoTile(reference: TrackReference) {
     Surface(
         modifier = Modifier.fillMaxWidth().height(210.dp),
         shape = MaterialTheme.shapes.large,
-        color = Color(0xFF17243A),
+        color = ParsCallColors.bgElevated,
     ) {
         VideoTrackView(trackReference = reference, modifier = Modifier.fillMaxSize())
     }

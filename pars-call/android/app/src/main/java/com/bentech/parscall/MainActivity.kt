@@ -25,7 +25,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +36,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import com.bentech.parscall.ui.components.AvatarWithGlow
+import com.bentech.parscall.ui.components.GlassCard
+import com.bentech.parscall.ui.components.GlowButton
+import com.bentech.parscall.ui.screens.SplashScreen
+import com.bentech.parscall.ui.theme.ParsCallColors
+import com.bentech.parscall.ui.theme.ParsCallTheme
+import com.bentech.parscall.ui.theme.ParsCallTypography
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -44,11 +50,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             ParsCallTheme {
+                var splashFinished by remember { mutableStateOf(false) }
                 var authToken by remember {
                     mutableStateOf(AuthTokenStore.read(this@MainActivity))
                 }
 
-                if (authToken.isNullOrBlank()) {
+                if (!splashFinished) {
+                    SplashScreen(onFinished = { splashFinished = true })
+                } else if (authToken.isNullOrBlank()) {
                     AuthScreen(onAuthenticated = { token -> authToken = token })
                 } else {
                     HomeScreen(
@@ -76,19 +85,6 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ParsCallTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Color(0xFF75A9FF),
-            secondary = Color(0xFF72D7CF),
-            background = Color(0xFF080D18),
-            surface = Color(0xFF111A2B),
-        ),
-        content = content,
-    )
-}
-
-@Composable
 private fun AuthScreen(onAuthenticated: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -108,7 +104,7 @@ private fun AuthScreen(onAuthenticated: (String) -> Unit) {
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
+        color = ParsCallColors.bgBase,
     ) {
         Column(
             modifier = Modifier
@@ -116,13 +112,15 @@ private fun AuthScreen(onAuthenticated: (String) -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.Start,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            AvatarWithGlow(initials = "PC", size = 88.dp, tint = ParsCallColors.purple2)
+            Spacer(Modifier.height(16.dp))
             Text(
                 text = "PARS CALL",
-                style = MaterialTheme.typography.headlineLarge,
+                style = ParsCallTypography.headlineLarge,
                 fontWeight = FontWeight.Black,
-                color = Color(0xFFEAF1FF),
+                color = ParsCallColors.textPrimary,
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -134,10 +132,12 @@ private fun AuthScreen(onAuthenticated: (String) -> Unit) {
                     else -> "ورود به حساب Pars Call"
                 },
                 style = MaterialTheme.typography.titleMedium,
-                color = Color(0xFF9BAAC5),
+                color = ParsCallColors.textSecondary,
             )
             Spacer(Modifier.height(26.dp))
 
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (needsUsername) {
                 OutlinedTextField(
                     value = username,
@@ -352,23 +352,25 @@ private fun AuthScreen(onAuthenticated: (String) -> Unit) {
             if (error != null) {
                 Text(
                     text = error.orEmpty(),
-                    color = Color(0xFFFF9A9A),
+                    color = ParsCallColors.danger,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
             if (notice != null) {
                 Text(
                     text = notice.orEmpty(),
-                    color = Color(0xFF72D7CF),
+                    color = ParsCallColors.success,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
             if (mode == "register") {
                 Text(
                     text = "آیدی یکتا است و پس از ساخت حساب به همان کاربر اختصاص داده می‌شود. برای ورود، ایمیل باید تأیید شده باشد.",
-                    color = Color(0xFF8190AA),
+                    color = ParsCallColors.textSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
+                }
             }
         }
     }
@@ -537,171 +539,185 @@ private fun HomeScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
+        color = ParsCallColors.bgBase,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 28.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.Start,
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                text = "PARS CALL",
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Black,
-                color = Color(0xFFEAF1FF),
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "تماس مستقیم با آیدی یکتای کاربران",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color(0xFF9BAAC5),
-            )
-            TextButton(onClick = onLogout) { Text("خروج از حساب") }
-            Spacer(Modifier.height(18.dp))
-
-            OutlinedTextField(
-                value = recipientUsername,
-                onValueChange = { recipientUsername = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("آیدی مخاطب") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
-            )
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = displayName,
-                onValueChange = { displayName = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("نام نمایشی تماس") },
-                singleLine = true,
-            )
-            Spacer(Modifier.height(16.dp))
-
-            Button(
-                onClick = {
-                    error = null
-                    notice = null
-                    if (!recipientUsername.trim().matches(Regex("^[A-Za-z0-9_]{4,20}$"))) {
-                        error = "آیدی مخاطب باید ۴ تا ۲۰ نویسه و شامل حروف انگلیسی، عدد یا زیرخط باشد."
-                    } else {
-                        scope.launch {
-                            busy = true
-                            try {
-                                outgoingInvitation = CallApi.invite(authToken, recipientUsername.trim())
-                                notice = "درخواست تماس ارسال شد. منتظر پاسخ کاربر هستیم."
-                            } catch (exception: Exception) {
-                                error = exception.message ?: "ارسال درخواست تماس انجام نشد."
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    }
-                },
-                enabled = !busy && outgoingInvitation == null,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                if (busy) CircularProgressIndicator(modifier = Modifier.height(22.dp), strokeWidth = 2.dp)
-                else Text("ارسال درخواست تماس")
-            }
-
-            val normalizedRecipient = recipientUsername.trim().lowercase()
-            if (normalizedRecipient.matches(Regex("^[a-z0-9_]{4,20}$"))) {
-                val isBlocked = normalizedRecipient in blockedUsers
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            try {
-                                if (isBlocked) {
-                                    CallApi.unblock(authToken, normalizedRecipient)
-                                    blockedUsers = blockedUsers - normalizedRecipient
-                                    notice = "مسدودی کاربر برداشته شد."
-                                } else {
-                                    CallApi.block(authToken, normalizedRecipient)
-                                    blockedUsers = blockedUsers + normalizedRecipient
-                                    incomingInvitations = incomingInvitations.filterNot { it.username.equals(normalizedRecipient, true) }
-                                    notice = "کاربر مسدود شد و تماس‌های معلق او بسته شدند."
-                                }
-                            } catch (exception: Exception) {
-                                error = exception.message ?: "تغییر وضعیت مسدودی انجام نشد."
-                            }
-                        }
-                    },
-                    enabled = !busy,
-                ) { Text(if (isBlocked) "رفع مسدودی این آیدی" else "مسدود کردن این آیدی") }
-
-                OutlinedTextField(
-                    value = reportDetails,
-                    onValueChange = { reportDetails = it.take(500) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("توضیح گزارش (حداقل ۵ نویسه)") },
-                    singleLine = false,
-                    minLines = 2,
-                )
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            try {
-                                CallApi.report(authToken, normalizedRecipient, null, reportDetails.trim())
-                                reportDetails = ""
-                                notice = "گزارش ثبت شد."
-                            } catch (exception: Exception) {
-                                error = exception.message ?: "گزارش ثبت نشد."
-                            }
-                        }
-                    },
-                    enabled = !busy && reportDetails.trim().length >= 5,
-                ) { Text("گزارش این کاربر") }
-            }
-            if (outgoingInvitation != null) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                AvatarWithGlow(initials = "PC", size = 82.dp, tint = ParsCallColors.purple2)
                 Spacer(Modifier.height(10.dp))
+                Text("Pars Call", color = ParsCallColors.textPrimary, style = ParsCallTypography.headlineLarge)
                 Text(
-                    text = "در انتظار پاسخ ${outgoingInvitation?.username}…",
-                    color = Color(0xFF72D7CF),
-                    style = MaterialTheme.typography.bodyMedium,
+                    "تماس صوتی و تصویری مستقیم",
+                    color = ParsCallColors.textSecondary,
+                    style = ParsCallTypography.bodyMedium,
                 )
-                TextButton(
-                    onClick = {
-                        val active = outgoingInvitation ?: return@TextButton
-                        scope.launch {
-                            val latest = runCatching {
-                                CallApi.outgoing(authToken).firstOrNull { it.id == active.id }
-                            }.getOrNull()
-                            val result = if (latest?.status == "accepted") {
-                                runCatching { CallApi.end(authToken, active.id) }
-                            } else {
-                                runCatching { CallApi.cancel(authToken, active.id) }
-                            }
-                            outgoingInvitation = null
-                            notice = if (result.isSuccess) "درخواست تماس لغو شد." else "بستن تماس ناموفق بود؛ دوباره تلاش کن."
-                        }
-                    },
-                    enabled = !busy,
-                ) { Text("لغو درخواست") }
+                TextButton(onClick = onLogout) { Text("خروج از حساب") }
             }
 
-            Spacer(Modifier.height(24.dp))
-            Text("تماس‌های ورودی", color = Color(0xFFEAF1FF), style = MaterialTheme.typography.titleMedium)
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("تماس جدید", color = ParsCallColors.textPrimary, style = ParsCallTypography.headlineMed)
+                    Text(
+                        "برای شروع تماس، آیدی یکتای مخاطب را وارد کن.",
+                        color = ParsCallColors.textSecondary,
+                        style = ParsCallTypography.bodyMedium,
+                    )
+                    OutlinedTextField(
+                        value = recipientUsername,
+                        onValueChange = { recipientUsername = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("آیدی مخاطب") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
+                    )
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { displayName = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("نام نمایشی تماس") },
+                        singleLine = true,
+                    )
+                    GlowButton(
+                        label = if (busy) "در حال ارسال…" else "ارسال درخواست تماس",
+                        icon = "☎",
+                        onClick = {
+                            error = null
+                            notice = null
+                            if (!recipientUsername.trim().matches(Regex("^[A-Za-z0-9_]{4,20}$"))) {
+                                error = "آیدی مخاطب باید ۴ تا ۲۰ نویسه و شامل حروف انگلیسی، عدد یا زیرخط باشد."
+                            } else {
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        outgoingInvitation = CallApi.invite(authToken, recipientUsername.trim())
+                                        notice = "درخواست تماس ارسال شد. منتظر پاسخ کاربر هستیم."
+                                    } catch (exception: Exception) {
+                                        error = exception.message ?: "ارسال درخواست تماس انجام نشد."
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !busy && outgoingInvitation == null,
+                        modifier = Modifier.fillMaxWidth(),
+                        tint = ParsCallColors.success,
+                    )
+
+                    val normalizedRecipient = recipientUsername.trim().lowercase()
+                    if (normalizedRecipient.matches(Regex("^[a-z0-9_]{4,20}$"))) {
+                        val isBlocked = normalizedRecipient in blockedUsers
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    try {
+                                        if (isBlocked) {
+                                            CallApi.unblock(authToken, normalizedRecipient)
+                                            blockedUsers = blockedUsers - normalizedRecipient
+                                            notice = "مسدودی کاربر برداشته شد."
+                                        } else {
+                                            CallApi.block(authToken, normalizedRecipient)
+                                            blockedUsers = blockedUsers + normalizedRecipient
+                                            incomingInvitations = incomingInvitations.filterNot {
+                                                it.username.equals(normalizedRecipient, true)
+                                            }
+                                            notice = "کاربر مسدود شد و تماس‌های معلق او بسته شدند."
+                                        }
+                                    } catch (exception: Exception) {
+                                        error = exception.message ?: "تغییر وضعیت مسدودی انجام نشد."
+                                    }
+                                }
+                            },
+                            enabled = !busy,
+                        ) { Text(if (isBlocked) "رفع مسدودی این آیدی" else "مسدود کردن این آیدی") }
+
+                        OutlinedTextField(
+                            value = reportDetails,
+                            onValueChange = { reportDetails = it.take(500) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("توضیح گزارش (حداقل ۵ نویسه)") },
+                            singleLine = false,
+                            minLines = 2,
+                        )
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    try {
+                                        CallApi.report(authToken, normalizedRecipient, null, reportDetails.trim())
+                                        reportDetails = ""
+                                        notice = "گزارش ثبت شد."
+                                    } catch (exception: Exception) {
+                                        error = exception.message ?: "گزارش ثبت نشد."
+                                    }
+                                }
+                            },
+                            enabled = !busy && reportDetails.trim().length >= 5,
+                        ) { Text("گزارش این کاربر") }
+                    }
+                }
+            }
+
+            if (outgoingInvitation != null) {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "در انتظار پاسخ ${outgoingInvitation?.username}…",
+                            color = ParsCallColors.success,
+                            style = ParsCallTypography.titleLarge,
+                        )
+                        TextButton(
+                            onClick = {
+                                val active = outgoingInvitation ?: return@TextButton
+                                scope.launch {
+                                    val latest = runCatching {
+                                        CallApi.outgoing(authToken).firstOrNull { it.id == active.id }
+                                    }.getOrNull()
+                                    val result = if (latest?.status == "accepted") {
+                                        runCatching { CallApi.end(authToken, active.id) }
+                                    } else {
+                                        runCatching { CallApi.cancel(authToken, active.id) }
+                                    }
+                                    outgoingInvitation = null
+                                    notice = if (result.isSuccess) {
+                                        "درخواست تماس لغو شد."
+                                    } else {
+                                        "بستن تماس ناموفق بود؛ دوباره تلاش کن."
+                                    }
+                                }
+                            },
+                            enabled = !busy,
+                        ) { Text("لغو درخواست") }
+                    }
+                }
+            }
+
+            Text("تماس‌های ورودی", color = ParsCallColors.textPrimary, style = ParsCallTypography.headlineMed)
             if (incomingInvitations.isEmpty()) {
-                Text(
-                    "در حال بررسی تماس‌های ورودی…",
-                    color = Color(0xFF8190AA),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "در حال بررسی تماس‌های ورودی…",
+                        color = ParsCallColors.textSecondary,
+                        style = ParsCallTypography.bodyMedium,
+                    )
+                }
             } else {
                 incomingInvitations.forEach { invite ->
-                    Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                        Text(
-                            text = "${invite.username} با شما تماس می‌گیرد",
-                            color = Color(0xFF9BAAC5),
-                        )
-                        androidx.compose.foundation.layout.Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Button(
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "${invite.username} با شما تماس می‌گیرد",
+                                color = ParsCallColors.textPrimary,
+                                style = ParsCallTypography.titleLarge,
+                            )
+                            GlowButton(
+                                label = "پاسخ به تماس",
+                                icon = "✓",
                                 onClick = {
                                     selectedIncoming = invite
                                     pendingAction = "incoming"
@@ -710,7 +726,9 @@ private fun HomeScreen(
                                     )
                                 },
                                 enabled = !busy,
-                            ) { Text("پاسخ") }
+                                modifier = Modifier.fillMaxWidth(),
+                                tint = ParsCallColors.success,
+                            )
                             TextButton(
                                 onClick = {
                                     scope.launch {
@@ -725,32 +743,41 @@ private fun HomeScreen(
                 }
             }
 
-            Spacer(Modifier.height(22.dp))
-            Text("تماس‌های اخیر", color = Color(0xFFEAF1FF), style = MaterialTheme.typography.titleMedium)
+            Text("تماس‌های اخیر", color = ParsCallColors.textPrimary, style = ParsCallTypography.headlineMed)
             if (recentCalls.isEmpty()) {
-                Text("هنوز سابقهٔ تماسی ثبت نشده است.", color = Color(0xFF8190AA), style = MaterialTheme.typography.bodySmall)
-            } else {
-                recentCalls.take(8).forEach { call ->
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "${call.username}  •  ${call.status.toPersianCallStatus()}",
-                        color = Color(0xFF9BAAC5),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 6.dp),
+                        "هنوز سابقهٔ تماسی ثبت نشده است.",
+                        color = ParsCallColors.textSecondary,
+                        style = ParsCallTypography.bodyMedium,
                     )
                 }
+            } else {
+                recentCalls.take(8).forEach { call ->
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "${call.username}  •  ${call.status.toPersianCallStatus()}",
+                            color = ParsCallColors.textSecondary,
+                            style = ParsCallTypography.bodyMedium,
+                        )
+                    }
+                }
             }
-            Spacer(Modifier.height(18.dp))
+
             if (error != null) {
-                Text(error.orEmpty(), color = Color(0xFFFF9A9A), style = MaterialTheme.typography.bodyMedium)
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(error.orEmpty(), color = ParsCallColors.danger, style = ParsCallTypography.bodyMedium)
+                }
             }
             if (notice != null) {
-                Text(notice.orEmpty(), color = Color(0xFF72D7CF), style = MaterialTheme.typography.bodyMedium)
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(notice.orEmpty(), color = ParsCallColors.success, style = ParsCallTypography.bodyMedium)
+                }
             }
-            Spacer(Modifier.height(12.dp))
             Text(
                 "تماس ورودی در حال حاضر با بررسی دوره‌ای داخل برنامه دریافت می‌شود؛ اعلان تماس در پس‌زمینه هنوز نیاز به راه‌اندازی Firebase و Push دارد.",
-                color = Color(0xFF8190AA),
-                style = MaterialTheme.typography.bodySmall,
+                color = ParsCallColors.textSecondary,
+                style = ParsCallTypography.bodyMedium,
             )
         }
     }
